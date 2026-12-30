@@ -12,7 +12,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["name", "capacity", "implementation", "config", "effects", "capabilities"],
+        "required": ["name", "capacity", "implementation", "config", "requests", "effects", "capabilities"],
         "additionalProperties": false,
         "properties": {
           "name": { "type": "string", "minLength": 1 },
@@ -27,7 +27,22 @@
               "properties": {
                 "name": { "type": "string", "minLength": 1 },
                 "type": { "type": "string", "minLength": 1 },
-                "value": {}
+                "value": {},
+                "secret_ref": { "type": "string", "minLength": 1 },
+                "env_ref": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["operation", "method", "path"],
+              "additionalProperties": false,
+              "properties": {
+                "operation": { "type": "string", "minLength": 1 },
+                "method": { "enum": ["get", "post", "put", "patch", "delete", "link"] },
+                "path": { "type": "string", "minLength": 1 }
               }
             }
           },

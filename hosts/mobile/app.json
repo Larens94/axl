@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "AXL",
+    "slug": "axl-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "dev.axl.mobile",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "dev.axl.mobile"
+    },
+    "plugins": [
+      "expo-font"
+    ]
+  }
+}

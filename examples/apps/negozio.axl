@@ -1,0 +1,356 @@
+// App di prova: login, ordini, pagamento, email, SMS e allegati con servizi
+// esterni già esistenti. Avvio: ./scripts/demo-negozio.sh
+axl 4
+app Negozio
+import "../connectors/pagamenti.axl"
+import "../connectors/login.axl"
+import "../connectors/email.axl"
+import "../connectors/sms.axl"
+import "../connectors/file.axl"
+
+entity HomePage
+  titolo: text required
+  utente: email required
+  ordini: int required
+
+entity StatoLogin
+  id: uuid key
+
+entity RitornoLogin
+  code: text required
+  state: uuid required
+
+entity Sessione
+  id: uuid key
+  utente: email required
+  attiva: bool required
+
+entity LoginResult
+  session_id: uuid required
+
+entity Ordine
+  id: uuid key
+  descrizione: text required
+  centesimi: int required
+  email_cliente: email required
+  telefono: text required
+  stato: text required
+  email_inviata: bool required
+  proprietario: email required
+  pagamento_id: text required private
+  pagamento_url: text private
+
+entity NuovoOrdine
+  descrizione: text required
+  centesimi: int required
+  email_cliente: email required
+  telefono: text required
+
+entity CreaOrdineInput
+  sessione: uuid required
+  ordine: NuovoOrdine required
+
+entity OrdineRichiesto
+  sessione: uuid required
+  id: uuid required
+
+entity AllegatoInput
+  sessione: uuid required
+  id: uuid required
+  tipo: text required
+  dimensione: int required
+
+entity OrdineQuery
+  proprietario: email
+  limit: int required
+  offset: int required
+
+entity OrdinePage
+  items: List<Ordine> required
+  total: int required
+  limit: int required
+  offset: int required
+
+capacity StatiLogin
+  op save StatoLogin -> Result<StatoLogin>
+  op delete uuid -> Result<bool>
+
+capacity Sessioni
+  op save Sessione -> Result<Sessione>
+  op find uuid -> Result<Sessione> idempotent
+
+capacity Ordini
+  op save Ordine -> Result<Ordine>
+  op find uuid -> Result<Ordine> idempotent
+  op query OrdineQuery -> Result<OrdinePage> idempotent
+
+skill MemoriaStatiLogin provides StatiLogin
+  native rust axl::store::memory
+  effect db.write
+
+skill SqliteSessioni provides Sessioni
+  native rust axl::store::sqlite
+  config path: text = "./build/negozio.db"
+  effect db.read
+  effect db.write
+
+skill SqliteOrdini provides Ordini
+  native rust axl::store::sqlite
+  config path: text = "./build/negozio.db"
+  effect db.read
+  effect db.write
+
+flow Salute unit -> text
+  return "ok"
+
+// --- Login -----------------------------------------------------------------
+
+flow AvviaLogin unit -> Result<text>
+  in provider: ProviderIdentita = OidcProvider
+  in stati: StatiLogin = MemoriaStatiLogin
+  make stato: StatoLogin
+    id = uuid.v4
+  call salvato = stati.save(stato)?
+  call url = provider.indirizzo_login(salvato.id)?
+  return url
+
+flow CompletaLogin RitornoLogin -> Result<LoginResult>
+  in provider: ProviderIdentita = OidcProvider
+  in stati: StatiLogin = MemoriaStatiLogin
+  in sessioni: Sessioni = SqliteSessioni
+  // Lo stato vale una volta sola e solo se lo abbiamo creato noi.
+  call emesso = stati.delete(input.state)?
+  require emesso else "login_non_valido"
+  make codice: CodiceLogin
+    code = input.code
+  call token = provider.scambia(codice)?
+  call identita = provider.identita(token)?
+  let verificata = identita.email_verificata
+  require verificata else "email_non_verificata"
+  make sessione: Sessione
+    id = uuid.v4
+    utente = identita.email
+    attiva = true
+  call salvata = sessioni.save(sessione)?
+  make risultato: LoginResult
+    session_id = salvata.id
+  return risultato
+
+flow SessioneAttiva uuid -> Result<Sessione>
+  in sessioni: Sessioni = SqliteSessioni
+  call sessione = sessioni.find(input)?
+  let attiva = sessione.attiva
+  require attiva else "sessione_scaduta"
+  return sessione
+
+flow Esci uuid -> Result<Sessione>
+  in sessioni: Sessioni = SqliteSessioni
+  run sessione = SessioneAttiva(input)?
+  make chiusa: Sessione
+    id = sessione.id
+    utente = sessione.utente
+    attiva = false
+  call salvata = sessioni.save(chiusa)?
+  return salvata
+
+// --- Ordini ----------------------------------------------------------------
+
+flow OrdiniMiei uuid -> Result<OrdinePage>
+  in ordini: Ordini = SqliteOrdini
+  run sessione = SessioneAttiva(input)?
+  make query: OrdineQuery
+    proprietario = sessione.utente
+    limit = 50
+    offset = 0
+  call pagina = ordini.query(query)?
+  return pagina
+
+flow Home uuid -> Result<HomePage>
+  run sessione = SessioneAttiva(input)?
+  run pagina = OrdiniMiei(input)?
+  make home: HomePage
+    titolo = "Negozio AXL"
+    utente = sessione.utente
+    ordini = pagina.total
+  return home
+
+// Ogni accesso a un ordine passa da qui: si vedono solo i propri.
+flow OrdineMio OrdineRichiesto -> Result<Ordine>
+  in ordini: Ordini = SqliteOrdini
+  run sessione = SessioneAttiva(input.sessione)?
+  call ordine = ordini.find(input.id)?
+  let mio = ordine.proprietario == sessione.utente
+  require mio else "record_not_found"
+  return ordine
+
+flow CreaOrdine CreaOrdineInput -> Result<Ordine>
+  in ordini: Ordini = SqliteOrdini
+  in pagamenti: Pagamenti = StripePagamenti
+  run sessione = SessioneAttiva(input.sessione)?
+  let importo_valido = input.ordine.centesimi >= 50
+  require importo_valido else "importo_minimo_50_centesimi"
+  make richiesta: PagamentoInput
+    id = uuid.v4
+    descrizione = input.ordine.descrizione
+    centesimi = input.ordine.centesimi
+  call pagamento = pagamenti.crea(richiesta)?
+  make ordine: Ordine
+    id = richiesta.id
+    descrizione = input.ordine.descrizione
+    centesimi = input.ordine.centesimi
+    email_cliente = input.ordine.email_cliente
+    telefono = input.ordine.telefono
+    stato = "da_pagare"
+    email_inviata = false
+    proprietario = sessione.utente
+    pagamento_id = pagamento.id
+    pagamento_url = pagamento.url
+  call salvato = ordini.save(ordine)?
+  return salvato
+
+flow PagaOrdine OrdineRichiesto -> Result<text>
+  run ordine = OrdineMio(input)?
+  let da_pagare = ordine.stato == "da_pagare"
+  require da_pagare else "ordine_gia_pagato"
+  return ordine.pagamento_url
+
+// Lo stato arriva da Stripe, mai dal browser.
+flow VerificaPagamento OrdineRichiesto -> Result<Ordine>
+  in ordini: Ordini = SqliteOrdini
+  in pagamenti: Pagamenti = StripePagamenti
+  run ordine = OrdineMio(input)?
+  call pagamento = pagamenti.stato(ordine.pagamento_id)?
+  let pagato = pagamento.stato == "paid"
+  make aggiornato: Ordine
+    id = ordine.id
+    descrizione = ordine.descrizione
+    centesimi = ordine.centesimi
+    email_cliente = ordine.email_cliente
+    telefono = ordine.telefono
+    stato = if pagato then "pagato" else ordine.stato
+    email_inviata = ordine.email_inviata
+    proprietario = ordine.proprietario
+    pagamento_id = ordine.pagamento_id
+    pagamento_url = ordine.pagamento_url
+  call salvato = ordini.save(aggiornato)?
+  return salvato
+
+flow InviaRiepilogo OrdineRichiesto -> Result<Ordine>
+  in ordini: Ordini = SqliteOrdini
+  in email: Email = EmailSmtp
+  run ordine = OrdineMio(input)?
+  let da_inviare = ordine.email_inviata == false
+  require da_inviare else "email_gia_inviata"
+  make messaggio: EmailInput
+    id = ordine.id
+    destinatario = ordine.email_cliente
+    oggetto = "Il tuo ordine"
+    testo = ordine.descrizione
+  call inviata = email.invia(messaggio)?
+  make aggiornato: Ordine
+    id = ordine.id
+    descrizione = ordine.descrizione
+    centesimi = ordine.centesimi
+    email_cliente = ordine.email_cliente
+    telefono = ordine.telefono
+    stato = ordine.stato
+    email_inviata = true
+    proprietario = ordine.proprietario
+    pagamento_id = ordine.pagamento_id
+    pagamento_url = ordine.pagamento_url
+  call salvato = ordini.save(aggiornato)?
+  return salvato
+
+flow InviaSms OrdineRichiesto -> Result<SmsInviato>
+  in sms: Sms = TwilioSms
+  run ordine = OrdineMio(input)?
+  make messaggio: SmsInput
+    telefono = ordine.telefono
+    testo = "Il tuo ordine e' pronto."
+  call inviato = sms.invia(messaggio)?
+  return inviato
+
+// --- Allegati --------------------------------------------------------------
+
+flow CaricaAllegato AllegatoInput -> Result<FirmaFile>
+  in archivio: ArchivioFile = S3File
+  make richiesto: OrdineRichiesto
+    sessione = input.sessione
+    id = input.id
+  run ordine = OrdineMio(richiesto)?
+  let tipo_ammesso = input.tipo == "application/pdf" || input.tipo == "image/png" || input.tipo == "image/jpeg"
+  require tipo_ammesso else "tipo_file_non_ammesso"
+  let dimensione_ammessa = input.dimensione > 0 && input.dimensione <= 5000000
+  require dimensione_ammessa else "file_troppo_grande"
+  make file: CaricamentoInput
+    chiave = ordine.id
+    tipo = input.tipo
+    dimensione = input.dimensione
+  call firma = archivio.firma_caricamento(file)?
+  return firma
+
+flow ScaricaAllegato OrdineRichiesto -> Result<text>
+  in archivio: ArchivioFile = S3File
+  run ordine = OrdineMio(input)?
+  call firma = archivio.firma_lettura(ordine.id)?
+  return firma.url
+
+api NegozioApi
+  get /salute unit -> text = Salute
+    public
+  get /login unit -> redirect text = AvviaLogin
+    public
+  get /login/ritorno RitornoLogin -> redirect LoginResult = CompletaLogin
+    bind code = query.code
+    bind state = query.state
+    public
+  post /logout uuid -> Result<Sessione> = Esci from cookie.sid
+    guard session SessioneAttiva from cookie.sid
+  post /ordini CreaOrdineInput -> Result<Ordine> = CreaOrdine
+    bind sessione = cookie.sid
+    bind ordine = body
+    guard session SessioneAttiva from cookie.sid
+  post /ordini/{id}/paga OrdineRichiesto -> redirect text = PagaOrdine
+    bind sessione = cookie.sid
+    bind id = path.id
+    guard session SessioneAttiva from cookie.sid
+  post /ordini/{id}/email OrdineRichiesto -> Result<Ordine> = InviaRiepilogo
+    bind sessione = cookie.sid
+    bind id = path.id
+    guard session SessioneAttiva from cookie.sid
+  post /ordini/{id}/sms OrdineRichiesto -> Result<SmsInviato> = InviaSms
+    bind sessione = cookie.sid
+    bind id = path.id
+    guard session SessioneAttiva from cookie.sid
+  post /ordini/{id}/allegato AllegatoInput -> Result<FirmaFile> = CaricaAllegato
+    bind sessione = cookie.sid
+    bind id = path.id
+    bind tipo = body.tipo
+    bind dimensione = body.dimensione
+    guard session SessioneAttiva from cookie.sid
+  get /ordini/{id}/allegato OrdineRichiesto -> redirect text = ScaricaAllegato
+    bind sessione = cookie.sid
+    bind id = path.id
+    guard session SessioneAttiva from cookie.sid
+
+ui NegozioUi
+  page /home uuid -> Result<HomePage> = Home from cookie.sid
+    guard session SessioneAttiva from cookie.sid
+  page /ordini uuid -> Result<OrdinePage> = OrdiniMiei from cookie.sid
+    guard session SessioneAttiva from cookie.sid
+  form /ordini/new NuovoOrdine -> Result<Ordine> = CreaOrdine submit /ordini redirect /ordini/{id}
+    title "Nuovo ordine"
+    submit_label "Crea ordine"
+    guard session SessioneAttiva from cookie.sid
+  page /ordini/{id} OrdineRichiesto -> Result<Ordine> = OrdineMio
+    bind sessione = cookie.sid
+    bind id = path.id
+    guard session SessioneAttiva from cookie.sid
+  page /pagamenti/ritorno/{id} OrdineRichiesto -> Result<Ordine> = VerificaPagamento
+    bind sessione = cookie.sid
+    bind id = path.id
+    guard session SessioneAttiva from cookie.sid
+  action /paga POST /ordini/{id}/paga on /ordini/{id} redirect /ordini/{id}
+  action /email POST /ordini/{id}/email on /ordini/{id} redirect /ordini/{id}
+  action /sms POST /ordini/{id}/sms on /ordini/{id} redirect /ordini/{id}
+  action /logout POST /logout redirect /login clear_cookie sid

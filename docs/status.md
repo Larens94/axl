@@ -12,6 +12,8 @@ This table is the short source of truth for the current experiment.
 | Access | every route, page, drawer, modal and data-backed form declares `guard`, `public` or API `auth` (`AXL-H930`/`H931`), enforced over HTTP and HTML | proof that a cookie-bound page flow really checks its session |
 | Field rules | `unique` in all store families, `private` removed from HTTP and HTML output, `email` format | `readonly`, `index`; atomic `unique` across processes |
 | Policies | effects and capabilities validated and stored; native store effects must match operations (`AXL-E003`), unknown `axl::*` symbols rejected (`AXL-I302`) | runtime budgets, capability enforcement, effects of non-store natives |
+| Connectors | `native http` and `native process` skills with checked requests (`AXL-C901`–`C908`); Stripe, OIDC, SMTP/Resend, Twilio and S3 modules; `negozio.axl` runs end to end on local services | real accounts not tried; webhooks; browser-bound login state; session expiry; connectors as `auth`/middleware; non-blocking calls |
+| Hosts | `axl-ui-data/1`; React + Mantine (`hosts/web-kit`), Expo (`hosts/mobile`), Docker image | device-tested mobile builds; charts, kanban and file upload in the hosts |
 | Agents | belief/goal/plan graph model | planning and execution runtime |
 | Runtime | records, transforms, `parallel`, `race`, retry/timeout, flow/capacity calls, typed `emit`/subscriptions, jobs (`enqueue`/`tick`), `Result` propagation, forkable configured provider ABI and HTTP | state; Gate 4 timeline polish |
 | Storage | generic memory, SQLite, PostgreSQL and MySQL (store + tx + migrate + **SQL pushdown query**) and document/JSON-file providers (store + tx + migrate); typed durable paths; capacity-backed transactions; capacity-backed migrations; typed store `query` | document pooling; health/timeout |
@@ -33,6 +35,9 @@ This table is the short source of truth for the current experiment.
   and the end-to-end scripts on every push and pull request.
 - `examples/apps/enforced-boundary.axl` with `examples/invalid/access-undeclared.axl`
   and `examples/invalid/native-effects.axl` prove the enforced rules.
+
+- `scripts/verify-connectors.sh` (no Docker) and `scripts/demo-negozio.sh test`
+  (browser, local services) prove the connectors; see [connettori](connettori.md).
 
 The project remains an experiment. AXL flows call replaceable capacities; the
 same cashflow graph executes against memory and SQLite. A runtime test saves to

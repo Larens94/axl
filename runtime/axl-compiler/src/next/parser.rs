@@ -465,14 +465,47 @@ fn parse_skill(
         provides: provides.trim().to_string(),
         native: None,
         configs: Vec::new(),
+        requests: Vec::new(),
         effects: Vec::new(),
         capabilities: Vec::new(),
         span: span(header),
     };
+    let skill_indent = body.iter().map(|line| line.indent).min().unwrap_or(0);
     for line in body {
+        if line.indent > skill_indent && !skill.requests.is_empty() {
+            let request = skill.requests.last_mut().expect("a request was parsed");
+            match parse_connector_item(line) {
+                Some(item) => request.items.push(item),
+                None => diagnostics.push(connector_item_error(line)),
+            }
+            continue;
+        }
+        if let Some(value) = line
+            .text
+            .strip_prefix("request ")
+            .map(|value| (value, false))
+            .or_else(|| line.text.strip_prefix("link ").map(|value| (value, true)))
+        {
+            match parse_connector_request(line, value.0, value.1) {
+                Some(request) => skill.requests.push(request),
+                None => diagnostics.push(
+                    Diagnostic::error(
+                        "AXL-P927",
+                        "parse",
+                        "invalid connector request",
+                        span(line),
+                    )
+                    .expected(
+                        "request operation get|post|put|patch|delete /path [form] | link operation /path",
+                        &line.text,
+                    ),
+                ),
+            }
+            continue;
+        }
         if let Some(value) = line.text.strip_prefix("native ") {
             let mut parts = value.split_whitespace();
-            let (Some(target), Some(symbol)) = (parts.next(), parts.next()) else {
+            let (Some(target), Some(first)) = (parts.next(), parts.next()) else {
                 diagnostics.push(
                     Diagnostic::error(
                         "AXL-P311",
@@ -484,9 +517,19 @@ fn parse_skill(
                 );
                 continue;
             };
+            // A process binding is a program followed by its fixed arguments.
+            let symbol = if target == "process" {
+                std::iter::once(first)
+                    .chain(parts)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                // Service addresses are quoted: `//` starts a comment.
+                first.trim_matches('"').to_string()
+            };
             skill.native = Some(NativeBinding {
                 target: target.to_string(),
-                symbol: symbol.to_string(),
+                symbol,
                 span: span(line),
             });
         } else if let Some(value) = line.text.strip_prefix("config ") {
@@ -516,22 +559,31 @@ fn parse_skill(
             };
             let config_value = config_value.trim();
             let secret_ref = parse_secret_ref(config_value);
-            if config_value.starts_with("secret(") && secret_ref.is_none() {
+            let env_ref = parse_env_ref(config_value);
+            if (config_value.starts_with("secret(") && secret_ref.is_none())
+                || (config_value.starts_with("env(") && env_ref.is_none())
+            {
                 diagnostics.push(
-                    Diagnostic::error("AXL-P315", "parse", "invalid secret reference", span(line))
-                        .expected("config name: type = secret(\"ENV_NAME\")", config_value),
+                    Diagnostic::error(
+                        "AXL-P315",
+                        "parse",
+                        "invalid environment reference",
+                        span(line),
+                    )
+                    .expected("secret(\"ENV_NAME\") | env(\"ENV_NAME\")", config_value),
                 );
                 continue;
             }
             skill.configs.push(SkillConfig {
                 name: name.trim().to_string(),
                 type_name: type_name.trim().to_string(),
-                value: if secret_ref.is_some() {
+                value: if secret_ref.is_some() || env_ref.is_some() {
                     "null".into()
                 } else {
                     config_value.to_string()
                 },
                 secret_ref,
+                env_ref,
                 span: span(line),
             });
         } else if let Some(effect) = line.text.strip_prefix("effect ") {
@@ -4091,9 +4143,65 @@ fn parse_route_guard(
     })
 }
 
+fn parse_connector_request(line: &SourceLine, value: &str, link: bool) -> Option<ConnectorRequest> {
+    let parts = value.split_whitespace().collect::<Vec<_>>();
+    let (operation, method, path, encoding) = match (link, parts.as_slice()) {
+        (true, [operation, path]) => (*operation, "link", *path, "json"),
+        (false, [operation, method, path]) => (*operation, *method, *path, "json"),
+        (false, [operation, method, path, "form"]) => (*operation, *method, *path, "form"),
+        _ => return None,
+    };
+    matches!(method, "link" | "get" | "post" | "put" | "patch" | "delete").then(|| {
+        ConnectorRequest {
+            operation: operation.into(),
+            method: method.into(),
+            path: path.into(),
+            encoding: encoding.into(),
+            items: Vec::new(),
+            span: span(line),
+        }
+    })
+}
+
+fn parse_connector_item(line: &SourceLine) -> Option<ConnectorItem> {
+    let (kind, rest) = line.text.split_once(' ')?;
+    let rest = rest.trim();
+    // `send input` and `receive body.url` carry one whole value.
+    let (name, value) = match (kind, rest.split_once(" = ")) {
+        ("auth" | "header" | "query" | "send" | "receive", Some((name, value))) => (name, value),
+        ("send" | "receive" | "fail", None) => ("", rest),
+        _ => return None,
+    };
+    if value.trim().is_empty() || (kind == "auth" && !matches!(name.trim(), "bearer" | "basic")) {
+        return None;
+    }
+    Some(ConnectorItem {
+        kind: kind.into(),
+        name: name.trim().into(),
+        value: value.trim().into(),
+        span: span(line),
+    })
+}
+
+fn connector_item_error(line: &SourceLine) -> Diagnostic {
+    Diagnostic::error("AXL-P928", "parse", "invalid connector mapping", span(line)).expected(
+        "auth bearer|basic = value | header|query|send name = value | send input | \
+         receive field = body.path | receive body.path | fail body.path",
+        &line.text,
+    )
+}
+
 fn parse_secret_ref(value: &str) -> Option<String> {
+    parse_env_call(value, "secret(")
+}
+
+fn parse_env_ref(value: &str) -> Option<String> {
+    parse_env_call(value, "env(")
+}
+
+fn parse_env_call(value: &str, call: &str) -> Option<String> {
     let value = value.trim();
-    let inner = value.strip_prefix("secret(")?.strip_suffix(')')?.trim();
+    let inner = value.strip_prefix(call)?.strip_suffix(')')?.trim();
     let name = inner
         .strip_prefix('"')
         .and_then(|value| value.strip_suffix('"'))

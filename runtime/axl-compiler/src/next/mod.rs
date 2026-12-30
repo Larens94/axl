@@ -1,5 +1,6 @@
 pub mod analyzer;
 pub mod ast;
+pub mod connector;
 pub mod diagnostic;
 pub mod expression;
 pub mod formatter;

@@ -236,6 +236,9 @@ impl BuiltinRuntime {
 
 impl ProviderRuntime for BuiltinRuntime {
     fn invoke(&mut self, call: ProviderCall<'_>) -> Result<Value, String> {
+        if super::connector::is_external(call.implementation) {
+            return super::connector::invoke(call);
+        }
         match call.implementation {
             "rust::axl::store::memory" => {
                 let mut memory = self
@@ -630,6 +633,7 @@ fn evaluate_flow_inner(
                     config: operation_config(graph, &provider.id, operation_name, operation_input)?,
                     input: argument,
                 });
+                let result = accept_external(graph, implementation, operation_output, result);
                 let propagate = metadata(statement, "propagate")? == "true";
                 match (result, generic(operation_output, "Result"), propagate) {
                     (Ok(value), Some(inner), true) => {
@@ -742,6 +746,7 @@ fn evaluate_flow_inner(
                     retry,
                     timeout_ms,
                 );
+                let result = accept_external(graph, implementation, operation_output, result);
                 let propagate = metadata(statement, "propagate")? == "true";
                 match (result, generic(operation_output, "Result"), propagate) {
                     (Ok(value), Some(inner), true) => {
@@ -4345,6 +4350,20 @@ pub(crate) fn provider_config(
                 })?;
                 return Ok((config.name.clone(), Value::String(resolved)));
             }
+            if let Some(env_ref) = config.metadata.get("env_ref") {
+                let raw = std::env::var(env_ref).map_err(|_| {
+                    RuntimeError(format!(
+                        "{}: environment variable '{env_ref}' is not set",
+                        config.id
+                    ))
+                })?;
+                let value = match config.type_name.as_deref() {
+                    Some("int" | "float" | "money" | "bool") => serde_json::from_str(&raw)
+                        .map_err(|error| RuntimeError(format!("{}: {error}", config.id)))?,
+                    _ => Value::String(raw),
+                };
+                return Ok((config.name.clone(), value));
+            }
             let raw = config
                 .metadata
                 .get("value")
@@ -4373,7 +4392,75 @@ fn operation_config(
             config.insert(UNIQUE_FIELDS_CONFIG.into(), json!(fields));
         }
     }
+    if let Some(request) = children(graph, provider, "connector_request")
+        .into_iter()
+        .find(|request| request.name == operation)
+    {
+        config.insert(
+            super::connector::REQUEST_CONFIG.into(),
+            json!(request.metadata),
+        );
+    }
     Ok(config)
+}
+
+/// Data from an external service enters the program only after it has been
+/// reduced to the declared fields and validated. Failures are ordinary
+/// `Result` errors: a remote service must not be able to crash a flow.
+fn accept_external(
+    graph: &GraphIr,
+    implementation: &str,
+    output_type: &str,
+    result: Result<Value, String>,
+) -> Result<Value, String> {
+    if !super::connector::is_external(implementation) {
+        return result;
+    }
+    let output = generic(output_type, "Result").unwrap_or(output_type);
+    let value = declared_fields_only(graph, output, result?);
+    validate_value(graph, output, &value, "response")
+        .map_err(|error| format!("connector_invalid_response: {error}"))?;
+    Ok(value)
+}
+
+fn declared_fields_only(graph: &GraphIr, type_name: &str, value: Value) -> Value {
+    if type_name == "unit" {
+        return Value::Null;
+    }
+    if let Some(inner) = generic(type_name, "Option") {
+        return declared_fields_only(graph, inner, value);
+    }
+    if let Some(inner) = generic(type_name, "List").or_else(|| generic(type_name, "Set")) {
+        return match value {
+            Value::Array(items) => items
+                .into_iter()
+                .map(|item| declared_fields_only(graph, inner, item))
+                .collect(),
+            other => other,
+        };
+    }
+    let entity = graph
+        .nodes
+        .iter()
+        .find(|node| node.kind == "entity" && node.name == type_name);
+    match (entity, value) {
+        (Some(entity), Value::Object(mut object)) => Value::Object(
+            children(graph, &entity.id, "field")
+                .into_iter()
+                .filter_map(|field| {
+                    let value = object
+                        .remove(&field.name)
+                        .filter(|value| !value.is_null())?;
+                    let field_type = field.type_name.as_deref().unwrap_or("text");
+                    Some((
+                        field.name.clone(),
+                        declared_fields_only(graph, field_type, value),
+                    ))
+                })
+                .collect(),
+        ),
+        (_, value) => value,
+    }
 }
 
 fn qualified_fields(graph: &GraphIr, entity: &str, qualifier: &str) -> Vec<String> {
@@ -5885,9 +5972,9 @@ flow Query RecordQuery -> Result<RecordPage>
                 .as_nanos()
         );
         let records = [
-            json!({"id": format!("pg-q1-{suffix}"), "kind": "income", "account": "a1", "occurred_at": "2026-08-27T09:00:00Z"}),
-            json!({"id": format!("pg-q2-{suffix}"), "kind": "expense", "account": "a1", "occurred_at": "2026-08-27T10:00:00Z"}),
-            json!({"id": format!("pg-q3-{suffix}"), "kind": "income", "account": "a1", "occurred_at": "2026-08-27T11:00:00Z"}),
+            json!({"id": format!("pg-q1-{suffix}"), "kind": "income", "account": &suffix, "occurred_at": "2026-08-27T09:00:00Z"}),
+            json!({"id": format!("pg-q2-{suffix}"), "kind": "expense", "account": &suffix, "occurred_at": "2026-08-27T10:00:00Z"}),
+            json!({"id": format!("pg-q3-{suffix}"), "kind": "income", "account": &suffix, "occurred_at": "2026-08-27T11:00:00Z"}),
         ];
         {
             let mut first = BuiltinRuntime::new().unwrap();
@@ -5900,7 +5987,7 @@ flow Query RecordQuery -> Result<RecordPage>
                 &graph,
                 "Query",
                 json!({
-                    "filter": {"kind": "income", "account": "a1"},
+                    "filter": {"kind": "income", "account": &suffix},
                     "order_by": "occurred_at",
                     "direction": "desc",
                     "limit": 1,
@@ -5920,7 +6007,7 @@ flow Query RecordQuery -> Result<RecordPage>
                 &graph,
                 "Query",
                 json!({
-                    "filter": {"kind": "income", "account": "a1"},
+                    "filter": {"kind": "income", "account": &suffix},
                     "order_by": "occurred_at",
                     "direction": "desc",
                     "limit": 1,

@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "locale",
+      "credentials": [{ "accessKey": "locale", "secretKey": "solo-locale" }],
+      "actions": ["Admin", "Read", "Write", "List"]
+    }
+  ]
+}

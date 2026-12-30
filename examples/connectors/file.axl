@@ -1,0 +1,27 @@
+// File su S3 o compatibili. AXL decide chi e cosa; il browser carica
+// direttamente con un indirizzo firmato che scade.
+axl 4
+app ConnettoreFile
+
+entity CaricamentoInput
+  chiave: uuid required
+  tipo: text required
+  dimensione: int required
+
+entity FirmaFile
+  url: text required
+  scade_secondi: int required
+
+capacity ArchivioFile
+  op firma_caricamento CaricamentoInput -> Result<FirmaFile> idempotent
+  op firma_lettura uuid -> Result<FirmaFile> idempotent
+
+skill S3File provides ArchivioFile
+  native process node examples/connectors/file.mjs
+  config endpoint: text = env("S3_ENDPOINT")
+  config regione: text = env("S3_REGION")
+  config bucket: text = env("S3_BUCKET")
+  config access_key: text = secret("S3_ACCESS_KEY")
+  config secret_key: text = secret("S3_SECRET_KEY")
+  config scade_secondi: int = 300
+  effect process.run

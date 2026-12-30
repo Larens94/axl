@@ -51,13 +51,24 @@ pub fn format(program: &Program) -> String {
             Declaration::Skill(skill) => {
                 output.push(format!("skill {} provides {}", skill.name, skill.provides));
                 if let Some(native) = &skill.native {
-                    output.push(format!("  native {} {}", native.target, native.symbol));
+                    let symbol = if native.symbol.contains("://") {
+                        format!("\"{}\"", native.symbol)
+                    } else {
+                        native.symbol.clone()
+                    };
+                    output.push(format!("  native {} {symbol}", native.target));
                 }
                 for config in &skill.configs {
                     let value = config
                         .secret_ref
                         .as_ref()
                         .map(|name| format!("secret(\"{name}\")"))
+                        .or_else(|| {
+                            config
+                                .env_ref
+                                .as_ref()
+                                .map(|name| format!("env(\"{name}\")"))
+                        })
                         .unwrap_or_else(|| config.value.clone());
                     output.push(format!(
                         "  config {}: {} = {}",
@@ -66,6 +77,28 @@ pub fn format(program: &Program) -> String {
                 }
                 append_values(&mut output, "effect", &skill.effects);
                 append_values(&mut output, "capability", &skill.capabilities);
+                for request in &skill.requests {
+                    output.push(if request.method == "link" {
+                        format!("  link {} {}", request.operation, request.path)
+                    } else {
+                        let form = if request.encoding == "form" {
+                            " form"
+                        } else {
+                            ""
+                        };
+                        format!(
+                            "  request {} {} {}{form}",
+                            request.operation, request.method, request.path
+                        )
+                    });
+                    for item in &request.items {
+                        output.push(if item.name.is_empty() {
+                            format!("    {} {}", item.kind, item.value)
+                        } else {
+                            format!("    {} {} = {}", item.kind, item.name, item.value)
+                        });
+                    }
+                }
             }
             Declaration::Blueprint(blueprint) => {
                 output.push(format!("blueprint {}", blueprint.name));

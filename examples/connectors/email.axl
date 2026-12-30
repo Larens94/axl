@@ -1,0 +1,36 @@
+// Email: SMTP (qualsiasi provider) oppure API Resend. Stesso contratto.
+axl 4
+app ConnettoreEmail
+
+entity EmailInput
+  id: uuid key
+  destinatario: email required
+  oggetto: text required
+  testo: text required
+
+entity EmailInviata
+  id: text key
+
+capacity Email
+  op invia EmailInput -> Result<EmailInviata>
+
+skill EmailSmtp provides Email
+  native process node examples/connectors/email.mjs
+  config smtp_url: text = secret("SMTP_URL")
+  config mittente: text = env("EMAIL_MITTENTE")
+  effect process.run
+
+skill EmailResend provides Email
+  native http "https://api.resend.com"
+  config chiave: text = secret("RESEND_API_KEY")
+  config mittente: text = env("EMAIL_MITTENTE")
+  effect net.write
+  request invia post /emails
+    auth bearer = config.chiave
+    header idempotency-key = input.id
+    send from = config.mittente
+    send to[0] = input.destinatario
+    send subject = input.oggetto
+    send text = input.testo
+    receive id = body.id
+    fail body.message

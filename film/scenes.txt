@@ -4,7 +4,7 @@
 3|Ogni programma attraversa una pipeline verificabile: sorgente leggibile, albero tipizzato, grafo semantico, formato packed a opcode, quindi runtime e target.
 4|Il principio decisivo è l'apertura. Una capacity descrive il contratto. Una skill sceglie il motore. Le surface mantengono sostituibili dati, comportamento e interfaccia.
 5|La compattezza non nasce comprimendo Rust. Nasce da blocchi semantici riusabili. Se manca una primitiva, l'agente si ferma e indica esattamente il punto mancante.
-6|Oggi il linguaggio e il backend request sono eseguibili: Axum, binding, auth, middleware e SQLite. Ogni rotta dichiara chi può accedere, altrimenti non compila. Eventi, job, frontend, AI, agenti e IoT restano gate dichiarati.
+6|Oggi il linguaggio e il backend request sono eseguibili: Axum, binding, auth, middleware e SQLite. Ogni rotta dichiara chi può accedere, altrimenti non compila. Pagamenti, login, email, SMS e file usano servizi esistenti attraverso connettori controllati. Eventi, job, frontend, AI, agenti e IoT restano gate dichiarati.
 7|Ogni avanzamento richiede prove ripetibili: test positivi e negativi, round trip del grafo, schema, documentazione, presentazione e una verifica end to end.
 8|I primi gate chiudono provider, flow, backend e dati. Il quarto gate trasforma la UI in un grafo eseguibile attraverso un renderer React.
 9|La UI AXL dovrà coprire routing, navigazione responsive, form, tabelle, filtri, stati, grafici e almeno il settanta per cento del kit necessario a un CRM moderno.

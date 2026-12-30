@@ -159,6 +159,7 @@ pub struct Skill {
     pub provides: String,
     pub native: Option<NativeBinding>,
     pub configs: Vec<SkillConfig>,
+    pub requests: Vec<ConnectorRequest>,
     pub effects: Vec<String>,
     pub capabilities: Vec<String>,
     pub span: SourceSpan,
@@ -170,6 +171,30 @@ pub struct SkillConfig {
     pub type_name: String,
     pub value: String,
     pub secret_ref: Option<String>,
+    /// Name of a non-secret environment variable (`env("NAME")`).
+    pub env_ref: Option<String>,
+    pub span: SourceSpan,
+}
+
+/// How one capacity operation maps onto an external HTTP service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectorRequest {
+    pub operation: String,
+    /// `get|post|put|patch|delete`, or `link` to build a URL without calling it.
+    pub method: String,
+    pub path: String,
+    /// `json` or `form`.
+    pub encoding: String,
+    pub items: Vec<ConnectorItem>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectorItem {
+    /// `auth|header|query|send|receive|fail`.
+    pub kind: String,
+    pub name: String,
+    pub value: String,
     pub span: SourceSpan,
 }
 

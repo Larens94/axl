@@ -1,0 +1,49 @@
+// Login OpenID Connect: Auth0, Keycloak, Dex o un altro provider standard.
+axl 4
+app ConnettoreLogin
+
+entity CodiceLogin
+  code: text required
+
+entity TokenLogin
+  access_token: text required private
+
+entity Identita
+  sub: text required
+  email: email required
+  email_verificata: bool required
+
+capacity ProviderIdentita
+  op indirizzo_login uuid -> Result<text> idempotent
+  op scambia CodiceLogin -> Result<TokenLogin>
+  op identita TokenLogin -> Result<Identita> idempotent
+
+skill OidcProvider provides ProviderIdentita
+  native http config.issuer
+  config issuer: text = env("OIDC_ISSUER")
+  config client_id: text = env("OIDC_CLIENT_ID")
+  config client_secret: text = secret("OIDC_CLIENT_SECRET")
+  config app_url: text = env("APP_URL")
+  config authorize_path: text = env("OIDC_AUTHORIZE_PATH")
+  config token_path: text = env("OIDC_TOKEN_PATH")
+  config userinfo_path: text = env("OIDC_USERINFO_PATH")
+  effect net.read
+  effect net.write
+  link indirizzo_login {config.authorize_path}
+    query response_type = "code"
+    query scope = "openid email"
+    query client_id = config.client_id
+    query redirect_uri = "{config.app_url}/login/ritorno"
+    query state = input
+  request scambia post {config.token_path} form
+    auth basic = "{config.client_id}:{config.client_secret}"
+    send grant_type = "authorization_code"
+    send code = input.code
+    send redirect_uri = "{config.app_url}/login/ritorno"
+    receive access_token = body.access_token
+    fail body.error
+  request identita get {config.userinfo_path}
+    auth bearer = input.access_token
+    receive sub = body.sub
+    receive email = body.email
+    receive email_verificata = body.email_verified

@@ -1,0 +1,29 @@
+// SMS con Twilio.
+axl 4
+app ConnettoreSms
+
+entity SmsInput
+  telefono: text required
+  testo: text required
+
+entity SmsInviato
+  id: text key
+  stato: text required
+
+capacity Sms
+  op invia SmsInput -> Result<SmsInviato>
+
+skill TwilioSms provides Sms
+  native http "https://api.twilio.com"
+  config account: text = env("TWILIO_ACCOUNT_SID")
+  config token: text = secret("TWILIO_AUTH_TOKEN")
+  config mittente: text = env("TWILIO_FROM")
+  effect net.write
+  request invia post /2010-04-01/Accounts/{config.account}/Messages.json form
+    auth basic = "{config.account}:{config.token}"
+    send To = input.telefono
+    send From = config.mittente
+    send Body = input.testo
+    receive id = body.sid
+    receive stato = body.status
+    fail body.message

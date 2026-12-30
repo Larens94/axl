@@ -207,12 +207,23 @@ fn check_native_symbol(
     let Some(Declaration::Capacity(capacity)) = declarations.get(skill.provides.as_str()) else {
         return;
     };
-    let missing = capacity
+    let required = capacity
         .operations
         .iter()
         .filter_map(|operation| native::required_effect(&native.symbol, &operation.name))
-        .filter(|effect| !skill.effects.iter().any(|declared| declared == effect))
         .collect::<BTreeSet<_>>();
+    check_declared_effects(skill, required, diagnostics);
+}
+
+/// AXL-E003: a skill declares every effect its binding really performs.
+pub(super) fn check_declared_effects(
+    skill: &Skill,
+    required: BTreeSet<&'static str>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let missing = required
+        .into_iter()
+        .filter(|effect| !skill.effects.iter().any(|declared| declared == effect));
     for effect in missing {
         diagnostics.push(
             Diagnostic::error(
@@ -232,7 +243,7 @@ fn check_native_symbol(
     }
 }
 
-fn with_suggestion<'a>(
+pub(super) fn with_suggestion<'a>(
     diagnostic: Diagnostic,
     name: &str,
     candidates: impl IntoIterator<Item = &'a str>,
@@ -288,7 +299,7 @@ fn check_skill(
     if let Some(native) = &skill.native
         && !matches!(
             native.target.as_str(),
-            "rust" | "react" | "sql" | "ai" | "iot" | "wasm"
+            "rust" | "react" | "sql" | "ai" | "iot" | "wasm" | "http" | "process"
         )
     {
         diagnostics.push(
@@ -298,7 +309,7 @@ fn check_skill(
                 format!("unsupported native target '{}'", native.target),
                 native.span.clone(),
             )
-            .expected("rust|react|sql|ai|iot|wasm", &native.target),
+            .expected("rust|react|sql|ai|iot|wasm|http|process", &native.target),
         );
     }
     let mut config_names = BTreeSet::new();
@@ -320,7 +331,10 @@ fn check_skill(
             ));
         }
         check_type(&config.type_name, &config.span, declarations, diagnostics);
-        if config.secret_ref.is_none() && !scalar_value_matches(&config.type_name, &config.value) {
+        if config.secret_ref.is_none()
+            && config.env_ref.is_none()
+            && !scalar_value_matches(&config.type_name, &config.value)
+        {
             diagnostics.push(
                 Diagnostic::error(
                     "AXL-V305",
@@ -336,6 +350,7 @@ fn check_skill(
         }
     }
     check_native_symbol(skill, declarations, diagnostics);
+    super::connector::check(skill, declarations, diagnostics);
     check_grants(&skill.effects, "effect", &skill.span, diagnostics);
     check_grants(&skill.capabilities, "capability", &skill.span, diagnostics);
     if let Some(native) = &skill.native
@@ -3377,6 +3392,36 @@ fn check_global_ui_paths(program: &Program, diagnostics: &mut Vec<Diagnostic>) {
     }
 }
 
+/// A form may fill one `body` field of a composite submit route, so that the
+/// route can add the caller's session or path values itself.
+fn submit_route_wraps_entity(
+    form: &UiForm,
+    flow_input: &str,
+    declarations: &BTreeMap<&str, &Declaration>,
+) -> bool {
+    let Some(Declaration::Entity(input)) = declarations.get(flow_input) else {
+        return false;
+    };
+    declarations.values().any(|declaration| {
+        let Declaration::Api(api) = declaration else {
+            return false;
+        };
+        api.routes.iter().any(|route| {
+            route.method == "post"
+                && Some(&route.path) == form.submit.as_ref()
+                && route.flow == form.flow
+                && route.bindings.iter().any(|binding| {
+                    binding.source == "body"
+                        && binding.name.is_none()
+                        && input.fields.iter().any(|field| {
+                            Some(&field.name) == binding.target.as_ref()
+                                && field.type_name == form.entity
+                        })
+                })
+        })
+    })
+}
+
 fn check_ui(
     ui: &Ui,
     declarations: &BTreeMap<&str, &Declaration>,
@@ -3502,7 +3547,9 @@ fn check_ui(
         check_type(&form.output, &form.span, declarations, diagnostics);
         match declarations.get(form.flow.as_str()) {
             Some(Declaration::Flow(flow)) => {
-                if flow.input != form.entity || flow.output != form.output {
+                let accepted = flow.input == form.entity
+                    || submit_route_wraps_entity(form, &flow.input, declarations);
+                if !accepted || flow.output != form.output {
                     diagnostics.push(
                         Diagnostic::error(
                             "AXL-U905",
@@ -4755,7 +4802,7 @@ fn compatible_make_assignment(found: &str, expected: &str) -> bool {
     )
 }
 
-fn generic_inner<'a>(value: &'a str, name: &str) -> Option<&'a str> {
+pub(super) fn generic_inner<'a>(value: &'a str, name: &str) -> Option<&'a str> {
     value
         .strip_prefix(name)?
         .strip_prefix('<')?
@@ -5253,7 +5300,7 @@ fn route_output_matches_flow(route_output: &str, flow_output: &str) -> bool {
         .is_some_and(|inner| flow_output == format!("Result<{inner}>"))
 }
 
-fn builtin_type(type_name: &str) -> bool {
+pub(super) fn builtin_type(type_name: &str) -> bool {
     matches!(
         type_name,
         "unit"
@@ -5551,12 +5598,16 @@ fn lower_skill(skill: &Skill, graph: &mut GraphIr) {
                 .metadata
                 .insert("secret_ref".into(), secret_ref.clone());
             value.metadata.insert("value".into(), "null".into());
+        } else if let Some(env_ref) = &config.env_ref {
+            value.metadata.insert("env_ref".into(), env_ref.clone());
+            value.metadata.insert("value".into(), "null".into());
         } else {
             value.metadata.insert("value".into(), config.value.clone());
         }
         graph.nodes.push(value);
         graph.edges.push(edge(&id, &config_id, "owns", None));
     }
+    super::connector::lower(skill, &id, graph);
     graph.edges.push(edge(
         &id,
         &format!("capacity.{}", skill.provides),
@@ -6412,7 +6463,7 @@ fn lower_instance(instance: &Instance, program: &Program, graph: &mut GraphIr) {
     }
 }
 
-fn node(id: &str, kind: &str, name: &str) -> GraphNode {
+pub(super) fn node(id: &str, kind: &str, name: &str) -> GraphNode {
     GraphNode {
         id: id.into(),
         kind: kind.into(),
@@ -6423,7 +6474,7 @@ fn node(id: &str, kind: &str, name: &str) -> GraphNode {
     }
 }
 
-fn edge(from: &str, to: &str, kind: &str, interface: Option<&str>) -> GraphEdge {
+pub(super) fn edge(from: &str, to: &str, kind: &str, interface: Option<&str>) -> GraphEdge {
     GraphEdge {
         from: from.into(),
         to: to.into(),

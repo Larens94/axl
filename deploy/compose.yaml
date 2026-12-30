@@ -1,0 +1,16 @@
+# Pubblicazione su un server con Docker:
+#   cp deploy/locale.env deploy/.env   # metti i valori veri, togli AXL_CONNECT_*
+#   docker compose -f deploy/compose.yaml up -d --build
+# Davanti serve un proxy HTTPS (Caddy, Nginx, bilanciatore del cloud) che invii
+# X-Forwarded-Proto: i cookie diventano cosi' Secure.
+name: axl-app
+services:
+  app:
+    build: ..
+    env_file: .env
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["dati:/app/build"]
+    restart: unless-stopped
+    init: true
+volumes:
+  dati:

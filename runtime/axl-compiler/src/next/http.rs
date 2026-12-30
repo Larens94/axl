@@ -88,7 +88,11 @@ pub fn dispatch_with_headers(
         match_http_route(graph, &method, request_path)
     };
     let exact_ui = ui::matches_exact_ui_path(graph, request_path);
-    if method == "get" && (exact_ui || accepts_html(headers)) {
+    if method == "get" && accepts_surface_data(headers) {
+        if let Some(result) = dispatch_ui_get(graph, runtime, request_path, query, headers) {
+            return result;
+        }
+    } else if method == "get" && (exact_ui || accepts_html(headers)) {
         let wants_html = accepts_html(headers);
         let ui_result = if ui::should_redirect_to_login(graph, request_path, headers) {
             Some(login_redirect_result(request_path))
@@ -177,6 +181,13 @@ pub fn dispatch_with_headers(
         apply_form_post_validation_html(graph, runtime, request_path, headers, &input, &mut result);
     }
     apply_api_redirect(route, &mut result);
+    // A component host navigates by itself: it gets the target, not a 3xx.
+    if accepts_surface_data(headers)
+        && let Some(location) = result.headers.remove("location")
+    {
+        result.status = 200;
+        result.body = json!({ "redirect": location });
+    }
     result
 }
 
@@ -276,7 +287,7 @@ fn dispatch_ui_get(
         if let Some(denied) =
             apply_route_guards(graph, runtime, surface, request_path, query, headers)
         {
-            return Some(if denied.status == 401 {
+            return Some(if denied.status == 401 && !accepts_surface_data(headers) {
                 login_redirect_result(request_path)
             } else {
                 denied
@@ -296,6 +307,15 @@ fn render_surface(
     request_path: &str,
     headers: &BTreeMap<String, String>,
 ) -> Option<HttpResult> {
+    if accepts_surface_data(headers) {
+        let surface = ui::surface_data(graph, runtime, kind, request_path, headers).ok()?;
+        let status = match surface.get("data") {
+            Some(data) if ui::is_session_auth_error(data) => 401,
+            Some(data) if data.get("error").is_some() => 422,
+            _ => 200,
+        };
+        return Some(HttpResult::new(status, surface));
+    }
     let html = match kind {
         "form" => {
             ui::render_form_with_runtime(graph, runtime, request_path, &Value::Null, None)
@@ -449,7 +469,13 @@ fn bind_request_input(
         return bind_composite_input(graph, route, body, path, query, headers);
     }
     if source == "body" {
-        return coerce_body_input(graph, route, body);
+        let input_type = route
+            .type_name
+            .as_deref()
+            .and_then(|value| value.split_once("->"))
+            .map(|value| value.0)
+            .ok_or_else(|| "route_has_no_input_type".to_string())?;
+        return coerce_body_input(graph, input_type, body);
     }
     let name = route
         .metadata
@@ -532,11 +558,15 @@ pub(crate) fn bind_composite_input(
             .unwrap_or("body");
         let name = binding.metadata.get("name").map(String::as_str);
         let value = match source {
-            "body" if name.is_none() => Some(body.clone()),
-            "body" => body
+            "body" if name.is_none() => Some(coerce_body_input(graph, field_type, body.clone())?),
+            "body" => match body
                 .as_object()
                 .and_then(|object| object.get(name.unwrap_or_default()))
-                .cloned(),
+            {
+                // Form posts carry every value as text.
+                Some(Value::String(raw)) => Some(parse_bound_scalar(field_type, raw)?),
+                other => other.cloned(),
+            },
             "path" => name
                 .and_then(|name| path.get(name))
                 .map(|value| parse_bound_scalar(field_type, value))
@@ -611,17 +641,7 @@ fn percent_decode(value: &str) -> Option<String> {
     String::from_utf8(output).ok()
 }
 
-fn coerce_body_input(
-    graph: &GraphIr,
-    route: &super::ir::GraphNode,
-    body: Value,
-) -> Result<Value, String> {
-    let input_type = route
-        .type_name
-        .as_deref()
-        .and_then(|value| value.split_once("->"))
-        .map(|value| value.0)
-        .ok_or_else(|| "route_has_no_input_type".to_string())?;
+fn coerce_body_input(graph: &GraphIr, input_type: &str, body: Value) -> Result<Value, String> {
     let Some(entity) = graph
         .nodes
         .iter()
@@ -672,11 +692,20 @@ fn is_form_urlencoded(content_type: Option<&str>) -> bool {
 }
 
 fn accepts_html(headers: &BTreeMap<String, String>) -> bool {
+    accepts_media(headers, "text/html")
+}
+
+/// Component hosts (web kit, mobile) ask for `axl-ui-data/1` instead of HTML.
+fn accepts_surface_data(headers: &BTreeMap<String, String>) -> bool {
+    accepts_media(headers, "application/axl-ui+json")
+}
+
+fn accepts_media(headers: &BTreeMap<String, String>, media: &str) -> bool {
     headers.get("accept").is_some_and(|value| {
         value.split(',').any(|part| {
             part.split(';')
                 .next()
-                .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/html"))
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case(media))
         })
     })
 }
@@ -827,7 +856,8 @@ fn apply_form_post_redirect(
         return;
     }
     let wants_redirect = is_form_urlencoded(headers.get("content-type").map(String::as_str))
-        || accepts_html(headers);
+        || accepts_html(headers)
+        || accepts_surface_data(headers);
     if !wants_redirect {
         return;
     }
@@ -876,6 +906,11 @@ fn apply_form_post_validation_html(
     let Some(form_path) = ui::find_form_path_for_submit(graph, submit_path) else {
         return;
     };
+    // The form may have filled only the `body` field of a composite input.
+    let input = match_http_route(graph, "post", submit_path)
+        .and_then(|(route, _)| ui::whole_body_binding(graph, route))
+        .and_then(|field| input.get(&field.name))
+        .unwrap_or(input);
     // The form may be stricter than its submit route: never render its
     // data-backed selects for a caller who could not open it.
     if let Some(form) = ui::find_surface(graph, "form", &form_path)
@@ -1488,6 +1523,13 @@ async fn handle(
         ),
         Err(_) => HttpResult::new(500, json!({ "error": "provider_runtime_unavailable" })),
     };
+    let mut result = result;
+    // Behind an HTTPS proxy a session cookie must never travel in clear text.
+    if headers.get("x-forwarded-proto").map(String::as_str) == Some("https")
+        && let Some(cookie) = result.headers.get_mut("set-cookie")
+    {
+        cookie.push_str("; Secure");
+    }
     let status = StatusCode::from_u16(result.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut response = if result.headers.get("content-type").map(String::as_str)
         == Some("text/html; charset=utf-8")

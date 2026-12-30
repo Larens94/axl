@@ -699,6 +699,20 @@ The tests prove `unique`, `private`, `email` and guarded UI surfaces on
 rejection of forged and replayed OAuth callbacks, and no `password_hash` in any
 response.
 
+### External connectors
+
+```sh
+cargo test -p axl-compiler connector
+./scripts/verify-connectors.sh     # Node only
+./scripts/demo-negozio.sh test     # Docker, Node, Chromium
+```
+
+`examples/invalid/connector.axl` must report `AXL-C901` through `AXL-C908` and
+`AXL-E003`. The first script proves one-time login state, unverified email refusal,
+record ownership and that an order becomes `pagato` only when the payment service
+says so. The second runs the same browser journey on the AXL pages and on
+`hosts/web-kit`. If Chromium is elsewhere, set `CHROMIUM_PATH`.
+
 ## 9. Verify canonical formatting and transport
 
 ```sh

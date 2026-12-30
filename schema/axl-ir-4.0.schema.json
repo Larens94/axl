@@ -118,7 +118,23 @@
             "agent",
             "belief",
             "goal",
-            "plan"
+            "plan",
+            "ui",
+            "page",
+            "form",
+            "ui_action",
+            "ui_drawer",
+            "ui_filter",
+            "ui_pagination",
+            "ui_modal",
+            "ui_kpi",
+            "ui_slot",
+            "ui_chart",
+            "ui_kanban",
+            "ui_gallery",
+            "ui_view",
+            "ui_select",
+            "connector_request"
           ]
         },
         "name": {

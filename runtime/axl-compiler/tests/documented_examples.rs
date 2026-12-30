@@ -72,7 +72,16 @@ fn every_documented_example_compiles_and_round_trips() {
 
 #[test]
 fn documented_invalid_examples_report_stable_codes() {
+    let connector = include_str!("../../../examples/invalid/connector.axl");
     let cases = [
+        ("AXL-C901", connector),
+        ("AXL-C902", connector),
+        ("AXL-C903", connector),
+        ("AXL-C904", connector),
+        ("AXL-C905", connector),
+        ("AXL-C906", connector),
+        ("AXL-C907", connector),
+        ("AXL-C908", connector),
         (
             "AXL-H930",
             include_str!("../../../examples/invalid/access-undeclared.axl"),
@@ -1751,4 +1760,63 @@ fn private_fields_and_guarded_surfaces_stay_closed_over_http() {
     let drawer = get("/directory/a", &[html, session]);
     assert_eq!(drawer.status, 200);
     assert!(!drawer.body.to_string().contains("TOP-SECRET"));
+}
+
+#[test]
+fn connector_modules_and_shop_compile_and_round_trip() {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    for name in [
+        "connectors/pagamenti.axl",
+        "connectors/login.axl",
+        "connectors/email.axl",
+        "connectors/sms.axl",
+        "connectors/file.axl",
+        "apps/negozio.axl",
+    ] {
+        let compiled = axl_compiler::compile_file(&examples.join(name))
+            .unwrap()
+            .unwrap_or_else(|diagnostics| panic!("{name}: {diagnostics:#?}"));
+        let mut graph = compiled.graph.clone();
+        graph.canonicalize();
+        assert_eq!(
+            axl_compiler::next::packed::decode(&compiled.packed).unwrap(),
+            graph,
+            "{name}"
+        );
+        let ir = serde_json::to_string(&graph).unwrap();
+        assert!(!ir.contains("sk_test"), "{name} holds a secret");
+    }
+}
+
+#[test]
+fn component_hosts_receive_surface_data_without_private_fields() {
+    use axl_compiler::next::http::dispatch_with_headers;
+    use axl_compiler::next::runtime::BuiltinRuntime;
+    use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+    let graph = enforced_boundary();
+    let mut runtime = BuiltinRuntime::new().unwrap();
+    let mut call = |method: &str, path: &str, cookie: &str, body: Value| {
+        let headers = BTreeMap::from([
+            ("accept".to_string(), "application/axl-ui+json".to_string()),
+            ("cookie".to_string(), cookie.to_string()),
+        ]);
+        dispatch_with_headers(&graph, &mut runtime, method, path, body, &headers)
+    };
+    let account = json!({"id": "a", "email": "ada@example.com", "password_hash": "TOP-SECRET"});
+    assert_eq!(call("post", "/accounts", "", account).status, 200);
+    let list = call("get", "/directory", "", Value::Null);
+    assert_eq!(list.status, 200);
+    assert_eq!(list.body["protocol"], "axl-ui-data/1");
+    assert_eq!(list.body["detail"], "/directory/{id}");
+    assert_eq!(list.body["data"]["ok"]["items"][0]["id"], "a");
+    let text = list.body.to_string();
+    assert!(!text.contains("TOP-SECRET") && !text.contains("password_hash"));
+    // A host is told to sign in, it is not redirected.
+    assert_eq!(call("get", "/directory/a", "", Value::Null).status, 401);
+    let drawer = call("get", "/directory/a", "sid=sid-demo", Value::Null);
+    assert_eq!(
+        (drawer.status, &drawer.body["kind"]),
+        (200, &json!("drawer"))
+    );
 }

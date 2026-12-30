@@ -47,6 +47,28 @@ contain `$`, so it never collides with declared config. A custom store provider
 must reject a duplicate with `unique_violation:<field>`. `ProviderCall` itself is
 unchanged; providers that ignore the key keep working but do not enforce it.
 
+`$request` is reserved for the lowered request of an external connector.
+
+## External connectors
+
+`http::` and `process::` symbols are executed by the runtime itself, so a new
+service needs no Rust code. `config timeout_ms: int` limits one call (default
+10000). An operator can point a skill at another server, for example a local
+simulator, with `AXL_CONNECT_<SkillName>=http://127.0.0.1:12111`.
+
+A `native process` program receives one JSON line on stdin and answers with one on
+stdout. It inherits only basic variables such as `PATH`, never the secrets of the
+app: those it needs arrive in `config`.
+
+```json
+{"protocol":"axl-connector/1","operation":"invia","config":{},"input":{}}
+{"ok":{}}
+{"error":"message"}
+```
+
+Connectors are not supported as API `auth` or middleware providers: such a route
+fails closed.
+
 ## Openness rule
 
 Application-specific logic must not be added to the interpreter. A new native

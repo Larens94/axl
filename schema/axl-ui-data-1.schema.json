@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axl-lang.dev/schema/axl-ui-data-1.schema.json",
+  "title": "AXL UI Surface Data 1",
+  "type": "object",
+  "required": [
+    "protocol",
+    "kind",
+    "path",
+    "title",
+    "fields"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "protocol": {
+      "const": "axl-ui-data/1"
+    },
+    "kind": {
+      "enum": [
+        "page",
+        "form",
+        "drawer",
+        "modal"
+      ]
+    },
+    "path": {
+      "type": "string",
+      "pattern": "^/"
+    },
+    "title": {
+      "type": "string"
+    },
+    "on": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "detail": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "submit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "submit_label": {
+      "type": "string"
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/field"
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "label",
+          "submit",
+          "fields"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "submit": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/field"
+            }
+          }
+        }
+      }
+    },
+    "data": {}
+  },
+  "$defs": {
+    "field": {
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "label",
+        "required",
+        "options"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "options": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "required": [
+              "value",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -344,3 +344,8 @@ Expected results:
 - `InviaPreventivo` renders a PDF stub and sends email via open `PdfRenderer` / `EmailSender` capacities (memory skills);
 - `GET /secure/clienti` requires `Authorization: Bearer axl-vendite-demo` (401/403/200); `GET /jwt/preventivi/{id}` validates HS256 JWT (`iss=axl-vendite`);
 - verify script passes check, eval, render, UI manifest, serve GET, auth smoke and durable gates.
+
+# Negozio: servizi esistenti
+
+`negozio.axl` uses login, payments, email, SMS and files from existing services.
+Run `./scripts/demo-negozio.sh`; the guide is `docs/connettori.md`.

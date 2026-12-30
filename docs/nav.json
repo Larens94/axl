@@ -19,7 +19,8 @@
         { "title": "Flow eseguibili", "path": "executable-flows.md" },
         { "title": "Toolchain", "path": "toolchain.md" },
         { "title": "Provider ABI", "path": "runtime-abi.md" },
-        { "title": "Backend HTTP", "path": "backend-http.md" }
+        { "title": "Backend HTTP", "path": "backend-http.md" },
+        { "title": "Connettori", "path": "connettori.md" }
       ]
     },
     {

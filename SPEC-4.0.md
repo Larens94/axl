@@ -142,6 +142,53 @@ For native `rust axl::*` symbols the compiler knows what the runtime ships:
   `save`/`delete` need `effect db.write`; `find`/`find_by`/`list`/`query` need
   `effect db.read`. A missing effect is `AXL-E003`.
 
+#### External connectors
+
+A skill can bind a capacity to an existing service instead of a Rust provider.
+
+```axl
+skill StripePagamenti provides Pagamenti
+  native http "https://api.stripe.com"
+  config chiave: text = secret("STRIPE_SECRET_KEY")
+  config app_url: text = env("APP_URL")
+  effect net.write
+  request crea post /v1/checkout/sessions form
+    auth bearer = config.chiave
+    header idempotency-key = input.id
+    send mode = "payment"
+    send success_url = "{config.app_url}/ordini/{input.id}"
+    receive id = body.id
+    fail body.error.message
+```
+
+- `native http` takes a quoted `https://` address (`http://` only for localhost)
+  or a `config` value. `native process <program> <arguments…>` runs a program that
+  speaks `axl-connector/1` over stdin/stdout.
+- `request <op> get|post|put|patch|delete <path> [form]` maps one operation;
+  `link <op> <path>` only builds a URL. Items: `auth bearer|basic`, `header`,
+  `query`, `send <name>` (JSON body, or form fields), `send input`,
+  `receive <field> = body.path`, `receive body.path`, `fail body.path`.
+- Values are literals, `input…`, `config…` or text with `{input.x}`/`{config.x}`.
+  Path and query values are percent-encoded.
+- `env("NAME")` is non-secret configuration; `secret("NAME")` can never appear in
+  a URL.
+
+| Code | Rule |
+|---|---|
+| `AXL-C901` | every operation has a request |
+| `AXL-C902` | a request names one known operation, once |
+| `AXL-C903` | values refer to declared input and config |
+| `AXL-C904` | address, path and items are valid |
+| `AXL-C905` | every required output field is received |
+| `AXL-C906` | a repeatable POST/PATCH carries an idempotency key |
+| `AXL-C907` | no secret in a URL |
+| `AXL-C908` | an external operation returns `Result` |
+| `AXL-P927`, `AXL-P928` | malformed request or mapping |
+
+Effects are `net.read` for GET, `net.write` for other methods and `process.run`
+(`AXL-E003`). Only declared, validated fields enter the program. Redirects are not
+followed and every failure is a `connector_*` error in `Result`.
+
 ### Blueprint
 
 ```axl

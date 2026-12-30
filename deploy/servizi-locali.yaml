@@ -1,0 +1,24 @@
+# Servizi già esistenti che simulano quelli veri: nessun account necessario.
+name: axl-servizi
+services:
+  stripe: # simulatore ufficiale Stripe
+    image: stripe/stripe-mock:latest
+    ports: ["127.0.0.1:12111:12111"]
+  email: # casella di prova: http://127.0.0.1:8025
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+  login: # provider OpenID Connect vero
+    image: dexidp/dex:latest
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    volumes: ["./dex/config.yaml:/etc/dex/config.yaml:ro"]
+    ports: ["127.0.0.1:5556:5556"]
+  file: # archivio compatibile S3
+    image: chrislusf/seaweedfs:latest
+    command: ["server", "-s3", "-s3.config=/etc/s3.json", "-dir=/data"]
+    volumes: ["./s3/config.json:/etc/s3.json:ro"]
+    ports: ["127.0.0.1:8333:8333"]
+  sms: # controlla le richieste con la specifica OpenAPI ufficiale di Twilio
+    image: stoplight/prism:5
+    command: ["mock", "--multiprocess", "false", "--errors", "-h", "0.0.0.0", "${TWILIO_SPEC:-https://raw.githubusercontent.com/twilio/twilio-oai/main/spec/json/twilio_api_v2010.json}"]
+    volumes: ["${SPECS_DIR:-./specs}:/specs:ro"]
+    ports: ["127.0.0.1:4010:4010"]

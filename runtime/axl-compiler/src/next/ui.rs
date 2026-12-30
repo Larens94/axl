@@ -1454,17 +1454,11 @@ fn render_action_form(
         &path_params,
         page_data,
     );
-    let entity_inputs = route_input_entity(graph, "post", &submit_template)
-        .as_deref()
-        .filter(|type_name| !is_scalar_type(type_name))
-        .map(|entity| {
-            entity_fields(graph, entity)
-                .iter()
-                .map(|field| render_form_field(graph, field, None, None, None))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default();
+    let entity_inputs = action_input_fields(graph, &submit_template)
+        .into_iter()
+        .map(|field| render_form_field(graph, field, None, None, None))
+        .collect::<Vec<_>>()
+        .join("\n");
     let inputs = if hidden.is_empty() {
         entity_inputs
     } else if entity_inputs.is_empty() {
@@ -1554,11 +1548,194 @@ fn normalized_route_path(path: &str) -> String {
         .join("/")
 }
 
-fn route_input_entity(graph: &GraphIr, method: &str, submit_path: &str) -> Option<String> {
-    find_route_by_template(graph, method, submit_path)
-        .and_then(|route| route.type_name.as_deref())
+/// Fields a person has to fill for an action. Values a composite route takes
+/// from the session, path, query or headers are never asked for.
+fn action_input_fields<'a>(graph: &'a GraphIr, submit: &str) -> Vec<&'a super::ir::GraphNode> {
+    let Some(route) = find_route_by_template(graph, "post", submit) else {
+        return Vec::new();
+    };
+    let input = route
+        .type_name
+        .as_deref()
         .and_then(|signature| signature.split_once("->"))
-        .map(|(input, _)| input.trim().to_string())
+        .map_or("unit", |(input, _)| input.trim());
+    if route.metadata.get("input_source").map(String::as_str) != Some("composite") {
+        return if is_scalar_type(input) {
+            Vec::new()
+        } else {
+            entity_fields(graph, input)
+        };
+    }
+    if let Some(field) = whole_body_binding(graph, route) {
+        return entity_fields(graph, field.type_name.as_deref().unwrap_or("unit"));
+    }
+    let from_body = children(graph, &route.id, "request_binding")
+        .into_iter()
+        .filter(|binding| {
+            binding
+                .metadata
+                .get("source")
+                .is_none_or(|source| source == "body")
+        })
+        .map(|binding| binding.name.as_str())
+        .collect::<Vec<_>>();
+    entity_fields(graph, input)
+        .into_iter()
+        .filter(|field| from_body.contains(&field.name.as_str()))
+        .collect()
+}
+
+/// Composite input field that receives the complete request body.
+pub(crate) fn whole_body_binding<'a>(
+    graph: &'a GraphIr,
+    route: &super::ir::GraphNode,
+) -> Option<&'a super::ir::GraphNode> {
+    let target = children(graph, &route.id, "request_binding")
+        .into_iter()
+        .find(|binding| {
+            binding.metadata.get("source").map(String::as_str) == Some("body")
+                && !binding.metadata.contains_key("name")
+        })?;
+    let (input, _) = route.type_name.as_deref()?.split_once("->")?;
+    entity_fields(graph, input)
+        .into_iter()
+        .find(|field| field.name == target.name)
+}
+
+/// One UI surface as `axl-ui-data/1`: everything a component library needs to
+/// draw it, after guards and `private` redaction, and no markup.
+pub(crate) fn surface_data(
+    graph: &GraphIr,
+    provider_runtime: &mut dyn runtime::ProviderRuntime,
+    kind: &str,
+    path: &str,
+    headers: &BTreeMap<String, String>,
+) -> Result<Value, String> {
+    let surface = find_surface(graph, kind, path).ok_or("ui_surface_not_found")?;
+    let metadata = |name: &str| surface.metadata.get(name).cloned();
+    if kind == "form" {
+        let options = collect_form_select_options(graph, provider_runtime, surface);
+        let omitted = metadata("omit_fields").unwrap_or_default();
+        let entity = metadata("entity").unwrap_or_default();
+        let fields = entity_fields(graph, &entity)
+            .into_iter()
+            .filter(|field| !omitted.split(',').any(|name| name.trim() == field.name))
+            .map(|field| field_data(graph, field, options.get(&field.name)))
+            .collect::<Vec<_>>();
+        return Ok(json!({
+            "protocol": "axl-ui-data/1",
+            "kind": kind,
+            "path": path,
+            "title": metadata("title").unwrap_or_else(|| page_heading(path)),
+            "submit": metadata("submit"),
+            "submit_label": metadata("submit_label").unwrap_or_else(|| "Salva".into()),
+            "fields": fields,
+        }));
+    }
+    let rendered = match kind {
+        "page" => render_page_with_runtime(graph, provider_runtime, path, Value::Null, headers),
+        "ui_drawer" => {
+            render_drawer_with_runtime(graph, provider_runtime, path, Value::Null, headers)
+        }
+        _ => render_modal_with_runtime(graph, provider_runtime, path, Value::Null, headers),
+    }?;
+    let output = strip_result(&rendered.output_type);
+    let columns_of = page_item_type(graph, output).unwrap_or_else(|| output.to_string());
+    let fields = entity_fields(graph, &columns_of)
+        .into_iter()
+        .filter(|field| !runtime::has_qualifier(field, "private"))
+        .map(|field| field_data(graph, field, None))
+        .collect::<Vec<_>>();
+    let mut actions = graph
+        .nodes
+        .iter()
+        // Nothing can be done on a record the caller could not read.
+        .filter(|node| node.kind == "ui_action" && rendered.data.get("error").is_none())
+        .filter_map(|action| {
+            let target = action
+                .metadata
+                .get("on")
+                .or_else(|| action.metadata.get("redirect"))?;
+            let parameters = match_http_path(target, &normalize_path(path))?;
+            let submit = action.metadata.get("submit")?;
+            Some(json!({
+                "label": action_label(action),
+                "submit": substitute_path_template(submit, &parameters)
+                    .unwrap_or_else(|| submit.clone()),
+                "fields": action_input_fields(graph, submit)
+                    .into_iter()
+                    .map(|field| field_data(graph, field, None))
+                    .collect::<Vec<_>>(),
+            }))
+        })
+        .collect::<Vec<_>>();
+    actions.sort_by_key(|action| action["label"].to_string());
+    Ok(json!({
+        "protocol": "axl-ui-data/1",
+        "kind": kind.trim_start_matches("ui_"),
+        "path": path,
+        // A record page is named after its section, not after its identifier.
+        "title": page_heading(
+            metadata("path")
+                .unwrap_or_else(|| path.into())
+                .split("/{")
+                .next()
+                .filter(|section| !section.is_empty())
+                .unwrap_or("/"),
+        ),
+        "on": metadata("on"),
+        "detail": detail_template(graph, path),
+        "fields": fields,
+        "actions": actions,
+        "data": rendered.data,
+    }))
+}
+
+/// Path template that opens one row of the list at `path`.
+fn detail_template(graph: &GraphIr, path: &str) -> Option<String> {
+    let list = normalize_path(path);
+    graph
+        .nodes
+        .iter()
+        .filter(|node| matches!(node.kind.as_str(), "ui_drawer" | "page"))
+        .filter_map(|node| node.metadata.get("path"))
+        .find(|template| {
+            template
+                .strip_prefix(list.as_str())
+                .and_then(|rest| rest.strip_prefix("/{"))
+                .is_some_and(|rest| rest.ends_with('}') && !rest.contains('/'))
+        })
+        .cloned()
+}
+
+fn field_data(
+    graph: &GraphIr,
+    field: &super::ir::GraphNode,
+    options: Option<&Vec<(String, String)>>,
+) -> Value {
+    let type_name = field.type_name.as_deref().unwrap_or("text");
+    let variants = graph
+        .nodes
+        .iter()
+        .find(|node| node.kind == "enum" && node.name == type_name)
+        .map(|value| {
+            children(graph, &value.id, "variant")
+                .into_iter()
+                .map(|variant| (variant.name.clone(), variant.name.clone()))
+                .collect::<Vec<_>>()
+        });
+    json!({
+        "name": field.name,
+        "type": type_name,
+        "label": human_field_label(&field.name),
+        "required": !field_optional(field),
+        "options": options.cloned().or(variants).map(|options| {
+            options
+                .into_iter()
+                .map(|(value, label)| json!({ "value": value, "label": label }))
+                .collect::<Vec<_>>()
+        }),
+    })
 }
 
 fn find_route_by_template<'a>(

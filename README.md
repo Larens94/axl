@@ -124,6 +124,7 @@ Dettaglio app, curl e flussi vendite: [`examples/apps/README.md`](examples/apps/
 
 ## Project map
 
+- [`docs/connettori.md`](docs/connettori.md) — pagamenti, login, email, SMS, file, web, mobile e deploy con servizi esistenti (`./scripts/demo-negozio.sh`).
 - [`docs/README.md`](docs/README.md) — documentation index ([GitHub](https://github.com/Larens94/axl/blob/main/docs/README.md)).
 - [`docs/index.html`](docs/index.html) — home del sito ([Pages](https://larens94.github.io/axl/)).
 - [`docs/book.html`](docs/book.html) — documentazione GitBook-style; locale: `sh scripts/serve-docs.sh`.

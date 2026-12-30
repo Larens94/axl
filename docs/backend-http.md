@@ -307,6 +307,16 @@ Status mapping:
 | invalid JSON or runtime input | 400 |
 | unknown method/path | 404 |
 
+## Surface data for component hosts
+
+A request with `Accept: application/axl-ui+json` gets `axl-ui-data/1`
+(`schema/axl-ui-data-1.schema.json`): title, fields, actions and data of the same
+page, with the same guards. A missing session answers 401 instead of a login
+redirect, and a redirect route answers `{ "redirect": "/path" }`. Private fields
+never appear. `hosts/web-kit` and `hosts/mobile` use only this protocol.
+
+Session cookies get `Secure` when the proxy sends `X-Forwarded-Proto: https`.
+
 ## Current boundary
 
 Scalar bindings and composite entity assembly cover body, path, query, header

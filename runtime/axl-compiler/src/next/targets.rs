@@ -82,6 +82,14 @@ pub fn provider_manifest(graph: &GraphIr) -> serde_json::Value {
                             "value": null,
                         });
                     }
+                    if let Some(env_ref) = config.metadata.get("env_ref") {
+                        return json!({
+                            "name": config.name,
+                            "type": config.type_name,
+                            "env_ref": env_ref,
+                            "value": null,
+                        });
+                    }
                     let raw = config.metadata.get("value").cloned().unwrap_or_default();
                     json!({
                         "name": config.name,
@@ -91,7 +99,18 @@ pub fn provider_manifest(graph: &GraphIr) -> serde_json::Value {
                     })
                 })
                 .collect::<Vec<_>>();
+            let requests = children(graph, &skill.id, "connector_request")
+                .into_iter()
+                .map(|request| {
+                    json!({
+                        "operation": request.name,
+                        "method": request.metadata.get("method"),
+                        "path": request.metadata.get("path"),
+                    })
+                })
+                .collect::<Vec<_>>();
             json!({
+                "requests": requests,
                 "name": skill.name,
                 "capacity": skill.type_name,
                 "implementation": skill.implementation,

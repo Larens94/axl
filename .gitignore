@@ -18,3 +18,8 @@ docs/film.html
 docs/SPEC-4.0.md
 docs/hosts/
 docs/examples/
+
+# Segreti di pubblicazione
+deploy/.env
+examples/connectors/node_modules/
+deploy/specs/

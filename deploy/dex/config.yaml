@@ -1,0 +1,22 @@
+# Provider di identità locale, solo per provare. Utente: demo@example.com / password
+issuer: http://127.0.0.1:5556/dex
+storage: { type: memory }
+web: { http: 0.0.0.0:5556 }
+oauth2: { skipApprovalScreen: true }
+enablePasswordDB: true
+staticClients:
+  - id: negozio
+    name: Negozio AXL
+    secret: solo-locale
+    redirectURIs:
+      - http://127.0.0.1:8080/login/ritorno
+      - http://127.0.0.1:5173/login/ritorno
+staticPasswords:
+  - email: demo@example.com
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: demo
+    userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
+  - email: altro@example.com
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: altro
+    userID: 18a8684b-db88-4b73-90a9-3cd1661f5466

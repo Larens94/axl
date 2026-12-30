@@ -43,9 +43,24 @@ jobs:
       - run: cargo build -p axl-compiler
       - name: Verify scripts
         run: |
-          for script in document-tx form-validation libro-cassa sql-pushdown \
+          for script in connectors document-tx form-validation libro-cassa sql-pushdown \
             ui-bottom-nav ui-chart ui-drawer ui-kpi-registry ui-modal portal; do
             echo "::group::$script"
             ./scripts/verify-$script.sh
             echo "::endgroup::"
           done
+
+  connectors:
+    # Login, payment, email, SMS and files on real local services, in a browser.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: npm ci --prefix hosts/web-kit && npx --prefix hosts/web-kit playwright install --with-deps chromium
+      - run: ./scripts/demo-negozio.sh test
+      - run: npm ci && npm run check
+        working-directory: hosts/mobile
+        env: { APP: examples/apps/negozio.axl }
+      - run: docker build -t axl-negozio .

@@ -1,0 +1,30 @@
+// Un connettore sbagliato non arriva mai al servizio esterno.
+axl 4
+app ConnettoreNonValido
+
+entity Ordine
+  id: uuid key
+  centesimi: int required
+
+entity Esito
+  id: text key
+  stato: text required
+
+capacity Pagamenti
+  op crea Ordine -> Result<Esito> idempotent
+  op leggi text -> Esito
+  op annulla text -> Result<Esito>
+
+skill Pagamento provides Pagamenti
+  native http "http://pagamenti.example"
+  config chiave: text = secret("CHIAVE")
+  effect net.read
+  // AXL-C901: 'annulla' non ha una richiesta. AXL-E003: manca net.write.
+  // AXL-C906: ripetibile senza chiave di idempotenza.
+  request crea post /ordini
+    send importo = input.centesim
+    receive id = body.id
+  // AXL-C908: una chiamata remota puo' sempre fallire.
+  request leggi get /ordini/{input}
+    query chiave = config.chiave
+  request legi get /altro

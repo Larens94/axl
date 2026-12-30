@@ -1,0 +1,46 @@
+// Pagamenti con Stripe Checkout: la carta non passa mai da AXL.
+axl 4
+app ConnettorePagamenti
+
+entity PagamentoInput
+  id: uuid key
+  descrizione: text required
+  centesimi: int required
+
+entity Pagamento
+  id: text key
+  url: text
+  stato: text required
+
+capacity Pagamenti
+  op crea PagamentoInput -> Result<Pagamento> idempotent
+  op stato text -> Result<Pagamento> idempotent
+
+skill StripePagamenti provides Pagamenti
+  native http "https://api.stripe.com"
+  config chiave: text = secret("STRIPE_SECRET_KEY")
+  config app_url: text = env("APP_URL")
+  config valuta: text = "eur"
+  effect net.read
+  effect net.write
+  request crea post /v1/checkout/sessions form
+    auth bearer = config.chiave
+    header idempotency-key = input.id
+    send mode = "payment"
+    send client_reference_id = input.id
+    send line_items[0][quantity] = 1
+    send line_items[0][price_data][currency] = config.valuta
+    send line_items[0][price_data][unit_amount] = input.centesimi
+    send line_items[0][price_data][product_data][name] = input.descrizione
+    send success_url = "{config.app_url}/pagamenti/ritorno/{input.id}"
+    send cancel_url = "{config.app_url}/ordini/{input.id}"
+    receive id = body.id
+    receive url = body.url
+    receive stato = body.payment_status
+    fail body.error.message
+  request stato get /v1/checkout/sessions/{input}
+    auth bearer = config.chiave
+    receive id = body.id
+    receive url = body.url
+    receive stato = body.payment_status
+    fail body.error.message
