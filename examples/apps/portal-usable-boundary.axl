@@ -69,7 +69,7 @@ flow PaginaPreventiviBoundary unit -> Result<PreventivoPage>
     offset = 0
   return pagina
 
-flow PaginaHomeSessione uuid -> Result<HomePage>
+flow PaginaHomeSessione text -> Result<HomePage>
   require input == "session-001" else "sessione_scaduta"
   make home: HomePage
     titolo = "Home"
@@ -79,11 +79,13 @@ flow PaginaHomeSessione uuid -> Result<HomePage>
 
 api AuthBoundaryApi
   post /auth/login LoginInput -> Result<LoginResult> = LoginBoundary
+    public
 
 ui PortalUsableUi
   form /login LoginInput -> Result<LoginResult> = LoginBoundary submit /auth/login redirect /home
     title "Accedi"
     submit_label "Accedi"
     nav hidden
-  page /home uuid -> Result<HomePage> = PaginaHomeSessione from cookie.sid
+  page /home text -> Result<HomePage> = PaginaHomeSessione from cookie.sid
   page /preventivi/demo unit -> Result<PreventivoPage> = PaginaPreventiviBoundary
+    public

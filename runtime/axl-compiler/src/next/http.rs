@@ -93,7 +93,7 @@ pub fn dispatch_with_headers(
         let ui_result = if ui::should_redirect_to_login(graph, request_path, headers) {
             Some(login_redirect_result(request_path))
         } else {
-            dispatch_ui_get(graph, runtime, request_path, headers)
+            dispatch_ui_get(graph, runtime, request_path, query, headers)
         };
         if let Some(result) = ui_result {
             // A client that did not ask for HTML but matches a JSON API route on
@@ -159,6 +159,18 @@ pub fn dispatch_with_headers(
         ),
         Err(error) => HttpResult::new(400, json!({ "error": error.to_string() })),
     };
+    if let Some((_, output)) = route
+        .type_name
+        .as_deref()
+        .and_then(|value| value.split_once("->"))
+    {
+        match output.trim().strip_prefix("redirect ") {
+            Some(inner) => {
+                runtime::redact_private(graph, &format!("Result<{inner}>"), &mut result.body)
+            }
+            None => runtime::redact_private(graph, output, &mut result.body),
+        }
+    }
     apply_response_middleware(graph, runtime, route, &mut result);
     if method == "post" {
         apply_form_post_redirect(graph, request_path, headers, &mut result);
@@ -254,50 +266,69 @@ fn dispatch_ui_get(
     graph: &GraphIr,
     runtime: &mut dyn ProviderRuntime,
     request_path: &str,
+    query: &str,
     headers: &BTreeMap<String, String>,
 ) -> Option<HttpResult> {
-    if let Ok(rendered) =
-        ui::render_form_with_runtime(graph, runtime, request_path, &Value::Null, None)
-    {
-        let mut result = HttpResult::new(200, Value::String(rendered.html));
-        result
-            .headers
-            .insert("content-type".into(), "text/html; charset=utf-8".into());
-        return Some(result);
-    }
-    if let Ok(rendered) =
-        ui::render_page_with_runtime(graph, runtime, request_path, Value::Null, headers)
-    {
-        if ui::page_requires_session(graph, request_path)
-            && ui::is_session_auth_error(&rendered.data)
+    for kind in ["form", "page", "ui_drawer", "ui_modal"] {
+        let Some(surface) = ui::find_surface(graph, kind, request_path) else {
+            continue;
+        };
+        if let Some(denied) =
+            apply_route_guards(graph, runtime, surface, request_path, query, headers)
         {
-            return Some(login_redirect_result(request_path));
+            return Some(if denied.status == 401 {
+                login_redirect_result(request_path)
+            } else {
+                denied
+            });
         }
-        let mut result = HttpResult::new(200, Value::String(rendered.html));
-        result
-            .headers
-            .insert("content-type".into(), "text/html; charset=utf-8".into());
-        return Some(result);
-    }
-    if let Ok(rendered) =
-        ui::render_drawer_with_runtime(graph, runtime, request_path, Value::Null, headers)
-    {
-        let mut result = HttpResult::new(200, Value::String(rendered.html));
-        result
-            .headers
-            .insert("content-type".into(), "text/html; charset=utf-8".into());
-        return Some(result);
-    }
-    if let Ok(rendered) =
-        ui::render_modal_with_runtime(graph, runtime, request_path, Value::Null, headers)
-    {
-        let mut result = HttpResult::new(200, Value::String(rendered.html));
-        result
-            .headers
-            .insert("content-type".into(), "text/html; charset=utf-8".into());
-        return Some(result);
+        if let Some(result) = render_surface(graph, runtime, kind, request_path, headers) {
+            return Some(result);
+        }
     }
     None
+}
+
+fn render_surface(
+    graph: &GraphIr,
+    runtime: &mut dyn ProviderRuntime,
+    kind: &str,
+    request_path: &str,
+    headers: &BTreeMap<String, String>,
+) -> Option<HttpResult> {
+    let html = match kind {
+        "form" => {
+            ui::render_form_with_runtime(graph, runtime, request_path, &Value::Null, None)
+                .ok()?
+                .html
+        }
+        "page" => {
+            let rendered =
+                ui::render_page_with_runtime(graph, runtime, request_path, Value::Null, headers)
+                    .ok()?;
+            if ui::page_requires_session(graph, request_path)
+                && ui::is_session_auth_error(&rendered.data)
+            {
+                return Some(login_redirect_result(request_path));
+            }
+            rendered.html
+        }
+        "ui_drawer" => {
+            ui::render_drawer_with_runtime(graph, runtime, request_path, Value::Null, headers)
+                .ok()?
+                .html
+        }
+        _ => {
+            ui::render_modal_with_runtime(graph, runtime, request_path, Value::Null, headers)
+                .ok()?
+                .html
+        }
+    };
+    let mut result = HttpResult::new(200, Value::String(html));
+    result
+        .headers
+        .insert("content-type".into(), "text/html; charset=utf-8".into());
+    Some(result)
 }
 
 pub(crate) fn match_http_path(pattern: &str, request: &str) -> Option<BTreeMap<String, String>> {
@@ -845,6 +876,13 @@ fn apply_form_post_validation_html(
     let Some(form_path) = ui::find_form_path_for_submit(graph, submit_path) else {
         return;
     };
+    // The form may be stricter than its submit route: never render its
+    // data-backed selects for a caller who could not open it.
+    if let Some(form) = ui::find_surface(graph, "form", &form_path)
+        && apply_route_guards(graph, runtime, form, &form_path, "", headers).is_some()
+    {
+        return;
+    }
     let Ok(rendered) = ui::render_form_with_runtime(graph, runtime, &form_path, input, Some(error))
     else {
         return;
@@ -1544,11 +1582,17 @@ skill DemoCorsHeaders provides HttpResponseMiddleware
   config headers: text = "content-type,authorization"
 api DemoApi
   post /validate Input -> Result<Input> = Validate
+    public
   get /items/{id} text -> text = EchoText from path.id
+    public
   get /search text -> text = EchoText from query.term
+    public
   get /me text -> text = EchoText from header.x-user
+    public
   get /session text -> text = EchoText from cookie.sid
+    public
   put /items/{id} CompositeInput -> CompositeInput = EchoComposite
+    public
     bind id = path.id
     bind term = query.term
     bind amount = body.amount
@@ -1564,16 +1608,20 @@ api JwtSecureApi
 api GuardedApi
   middleware request: HttpMiddleware = DemoClientGate
   post /guarded Input -> Result<Input> = Validate
+    public
 api AnnotatedApi
   middleware response: HttpResponseMiddleware = DemoResponseHeaders
   post /annotated Input -> Result<Input> = Validate
+    public
 api LimitedApi
   middleware request: RateLimit = DemoRateLimit
   post /limited Input -> Result<Input> = Validate
+    public
 api CorsApi
   middleware request: HttpMiddleware = DemoCorsOrigin
   middleware response: HttpResponseMiddleware = DemoCorsHeaders
   post /cors Input -> Result<Input> = Validate
+    public
 "#;
 
     #[test]
@@ -1885,8 +1933,10 @@ flow CreaCliente Cliente -> Result<Cliente>
   return input
 api ClienteApi
   post /clienti Cliente -> Result<Cliente> = CreaCliente
+    public
 ui ClienteScreen
   page /clienti unit -> text = Echo
+    public
   form /clienti/new Cliente -> Result<Cliente> = CreaCliente submit /clienti
 flow Echo unit -> text
   return "ok"
@@ -1952,8 +2002,10 @@ flow CreaCliente Cliente -> Result<Cliente>
   return input
 api ClienteApi
   post /clienti Cliente -> Result<Cliente> = CreaCliente
+    public
 ui ClienteScreen
   page /clienti unit -> text = Echo
+    public
   form /clienti/new Cliente -> Result<Cliente> = CreaCliente submit /clienti redirect /clienti
 flow Echo unit -> text
   return "ok"
@@ -2008,8 +2060,10 @@ flow InviaPreventivo uuid -> Result<Preventivo>
   return p
 api PreventivoApi
   post /preventivi/{id}/invia uuid -> Result<Preventivo> = InviaPreventivo from path.id
+    public
 ui PreventivoScreen
   page /preventivi/{id} uuid -> Result<Preventivo> = CercaPreventivo from path.id
+    public
   action /preventivi/invia POST /preventivi/{id}/invia redirect /preventivi/{id}
 flow CercaPreventivo uuid -> Result<Preventivo>
   make p: Preventivo
@@ -2056,6 +2110,7 @@ flow CercaPreventivo uuid -> Result<Preventivo>
   return p
 ui PreventivoScreen
   page /preventivi/{id} uuid -> Result<Preventivo> = CercaPreventivo from path.id
+    public
 "#,
         )
         .unwrap()
@@ -2159,8 +2214,11 @@ flow PaginaClienti ClienteSessioneQuery -> Result<ClientePage>
   return page
 api Api
   get /clienti unit -> Result<List<Cliente>> = ElencaClienti
+    public
   get /clienti/{id} uuid -> Result<Cliente> = CercaCliente from path.id
+    public
   post /clienti Cliente -> Result<Cliente> = CreaCliente
+    public
 ui Screen
   page /clienti ClienteSessioneQuery -> Result<ClientePage> = PaginaClienti
     bind session_id = cookie.sid

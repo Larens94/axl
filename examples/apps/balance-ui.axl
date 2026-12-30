@@ -12,3 +12,4 @@ flow CalculateBalance BalanceInput -> money
 
 ui BalanceScreen
   page /balance BalanceInput -> money = CalculateBalance
+    public

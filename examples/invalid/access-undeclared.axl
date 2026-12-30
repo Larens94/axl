@@ -1,0 +1,37 @@
+axl 4
+app AccessUndeclared
+
+entity Cliente
+  id: uuid key
+  nome: text required
+
+entity ClientePage
+  items: List<Cliente> required
+
+flow Leggi uuid -> Result<Cliente>
+  make trovato: Cliente
+    id = input
+    nome = "Ada"
+  return trovato
+
+flow Elenca unit -> Result<ClientePage>
+  make ada: Cliente
+    id = "cliente-001"
+    nome = "Ada"
+  let righe = [ada]
+  make pagina: ClientePage
+    items = righe
+  return pagina
+
+flow SessioneOk uuid -> Result<uuid>
+  return input
+
+api ClientiApi
+  get /clienti/{id} uuid -> Result<Cliente> = Leggi from path.id
+  post /clienti/cerca uuid -> Result<Cliente> = Leggi
+    public
+    guard session SessioneOk from cookie.sid
+
+ui ClientiUi
+  page /clienti unit -> Result<ClientePage> = Elenca
+  drawer /clienti/scheda/{id} uuid -> Result<Cliente> = Leggi from path.id on /clienti

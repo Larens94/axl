@@ -105,7 +105,9 @@ Guard flows are declared in AXL (`RequireSession`, `RequireSessionPermesso`).
 ## Known boundaries (steward queue)
 
 - UI **composite page binding** (`cookie.sid` + `path.id`) is available for session-gated detail routes.
-- **Per-route HTTP guards** (`session` / `can` / `guest`) protect Auth admin and VenditeApi mutations.
+- **Every route and UI surface declares access.** All data routes, including reads and `/durable`, require a session; sales routes also require a permission. Only login, registration, password reset, OAuth, `/`, `/auth/home` and `/*/demo` are `public`.
+- Database setup runs from `bootstrap` on `serve`; there is no HTTP route for it, and a restart never overwrites an existing account.
+- Passwords use salted Argon2id keyed with `AXL_AUTH_PEPPER` (now required). Older unsalted hashes still verify.
 - **React codegen** emits routes/layouts/registry from `axl-ui/1` (`experiment` → `targets/react/`).
 - **Vite host** `hosts/portal-web` consumes codegen and proxies to `axl-compiler serve` (same-origin `sid` cookies).
 - **Production persistence**: `VenditeApi` + auth/session use SQLite (`./build/portal-auth.db`, `./build/vendite.db`); demo `*DemoUnit` flows keep memory bindings.

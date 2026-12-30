@@ -38,16 +38,21 @@ flow BootstrapPortal unit -> Result<HomePage>
 
 api AuthApi
   post /auth/register RegistrazioneInput -> Result<Utente> = RegistraPortal
+    public
   post /auth/login LoginInput -> Result<LoginResult> = LoginPortal
+    public
   post /auth/logout uuid -> Result<Sessione> = LogoutPortal from cookie.sid
     guard session RequireSession from cookie.sid
   post /auth/password/reset-request RichiestaResetPasswordInput -> Result<ResetPasswordResult> = RichiediResetPassword
+    public
   post /auth/password/reset ReimpostaPasswordInput -> Result<Utente> = ReimpostaPassword
+    public
   get /auth/home unit -> Result<HomePage> = PaginaHome
-  post /auth/init-demo unit -> Result<UtentePage> = InizializzaPortal
-  post /auth/bootstrap unit -> Result<HomePage> = BootstrapPortalProd
+    public
   get /auth/oauth/start unit -> redirect text = OAuthStartPortal
+    public
   get /auth/oauth/callback OAuthCallbackInput -> redirect LoginResult = OAuthCallbackPortal
+    public
     bind code = query.code
     bind state = query.state
   get /auth/admin/utenti unit -> Result<UtentePage> = PaginaUtentiAdminSqlite
@@ -74,23 +79,47 @@ api VenditeApi
     guard session RequireSession from cookie.sid
     guard can RequireSessionPermesso "vendite.clienti.read" from cookie.sid
   get /clienti/{id} uuid -> Result<Cliente> = CercaClienteSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.clienti.read" from cookie.sid
   get /clienti unit -> Result<List<Cliente>> = ElencaClientiSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.clienti.read" from cookie.sid
   post /clienti/query ClienteQuery -> Result<ClientePage> = InterrogaClientiSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.clienti.read" from cookie.sid
   post /clienti/search ClienteQuery -> Result<ClientePage> = CercaClientiAttiviSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.clienti.read" from cookie.sid
   post /prodotti Prodotto -> Result<Prodotto> = CreaProdottoSqlite
     guard session RequireSession from cookie.sid
     guard can RequireSessionPermesso "vendite.prodotti.read" from cookie.sid
   get /prodotti/{id} uuid -> Result<Prodotto> = CercaProdottoSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.prodotti.read" from cookie.sid
   get /prodotti unit -> Result<List<Prodotto>> = ElencaProdottiSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.prodotti.read" from cookie.sid
   post /prodotti/query ProdottoQuery -> Result<ProdottoPage> = InterrogaProdottiSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.prodotti.read" from cookie.sid
   post /prodotti/search ProdottoQuery -> Result<ProdottoPage> = CercaProdottiPerSkuSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.prodotti.read" from cookie.sid
   post /listini Listino -> Result<Listino> = CreaListinoSqlite
     guard session RequireSession from cookie.sid
     guard can RequireSessionPermesso "vendite.listini.read" from cookie.sid
   get /listini/{id} uuid -> Result<Listino> = CercaListinoSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.listini.read" from cookie.sid
   get /listini unit -> Result<List<Listino>> = ElencaListiniSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.listini.read" from cookie.sid
   post /listini/query ListinoQuery -> Result<ListinoPage> = InterrogaListiniSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.listini.read" from cookie.sid
   post /listini/prezzo PrezzoListinoQuery -> Result<money> = RisolviPrezzoSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.listini.read" from cookie.sid
   post /preventivi/con-listino PreventivoConListinoInput -> Result<Preventivo> = CreaPreventivoConListinoSqlite
     guard session RequireSession from cookie.sid
     guard can RequireSessionPermesso "vendite.preventivi.write" from cookie.sid
@@ -101,9 +130,17 @@ api VenditeApi
     guard session RequireSession from cookie.sid
     guard can RequireSessionPermesso "vendite.preventivi.write" from cookie.sid
   get /preventivi/{id} uuid -> Result<Preventivo> = CercaPreventivoSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.preventivi.read" from cookie.sid
   get /preventivi unit -> Result<List<Preventivo>> = ElencaPreventiviSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.preventivi.read" from cookie.sid
   post /preventivi/query PreventivoQuery -> Result<PreventivoPage> = InterrogaPreventiviSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.preventivi.read" from cookie.sid
   post /preventivi/search PreventivoQuery -> Result<PreventivoPage> = CercaPreventiviPerStatoSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.preventivi.read" from cookie.sid
   post /preventivi/{id}/invia uuid -> Result<Preventivo> = InviaPreventivoSqlite from path.id
     guard session RequireSession from cookie.sid
     guard can RequireSessionPermesso "vendite.preventivi.write" from cookie.sid
@@ -117,8 +154,14 @@ api VenditeApi
     guard session RequireSession from cookie.sid
     guard can RequireSessionPermesso "vendite.ordini.read" from cookie.sid
   get /ordini/{id} uuid -> Result<Ordine> = CercaOrdineSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.ordini.read" from cookie.sid
   get /ordini unit -> Result<List<Ordine>> = ElencaOrdiniSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.ordini.read" from cookie.sid
   post /ordini/query OrdineQuery -> Result<OrdinePage> = InterrogaOrdiniSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.ordini.read" from cookie.sid
   post /ordini/{id}/conferma uuid -> Result<Ordine> = ConfermaOrdineSqlite from path.id
     guard session RequireSession from cookie.sid
     guard can RequireSessionPermesso "vendite.ordini.read" from cookie.sid
@@ -128,26 +171,68 @@ api VenditeApi
 
 api VenditeDurableApi
   post /clienti/durable Cliente -> Result<Cliente> = CreaClienteSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.clienti.read" from cookie.sid
   get /clienti/durable/{id} uuid -> Result<Cliente> = CercaClienteSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.clienti.read" from cookie.sid
   post /clienti/durable/query ClienteQuery -> Result<ClientePage> = InterrogaClientiSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.clienti.read" from cookie.sid
   post /prodotti/durable Prodotto -> Result<Prodotto> = CreaProdottoSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.prodotti.read" from cookie.sid
   get /prodotti/durable/{id} uuid -> Result<Prodotto> = CercaProdottoSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.prodotti.read" from cookie.sid
   post /prodotti/durable/query ProdottoQuery -> Result<ProdottoPage> = InterrogaProdottiSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.prodotti.read" from cookie.sid
   post /listini/durable Listino -> Result<Listino> = CreaListinoSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.listini.read" from cookie.sid
   get /listini/durable/{id} uuid -> Result<Listino> = CercaListinoSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.listini.read" from cookie.sid
   post /listini/durable/query ListinoQuery -> Result<ListinoPage> = InterrogaListiniSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.listini.read" from cookie.sid
   post /listini/durable/prezzo PrezzoListinoQuery -> Result<money> = RisolviPrezzoSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.listini.read" from cookie.sid
   post /preventivi/durable Preventivo -> Result<Preventivo> = CreaPreventivoSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.preventivi.write" from cookie.sid
   get /preventivi/durable/{id} uuid -> Result<Preventivo> = CercaPreventivoSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.preventivi.read" from cookie.sid
   post /preventivi/durable/query PreventivoQuery -> Result<PreventivoPage> = InterrogaPreventiviSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.preventivi.read" from cookie.sid
   post /preventivi/durable/{id}/invia uuid -> Result<Preventivo> = InviaPreventivoSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.preventivi.write" from cookie.sid
   post /preventivi/durable/{id}/conferma uuid -> Result<Preventivo> = ConfermaPreventivoSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.preventivi.write" from cookie.sid
   post /preventivi/durable/{id}/annulla uuid -> Result<Preventivo> = AnnullaPreventivoSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.preventivi.write" from cookie.sid
   post /ordini/durable/da-preventivo/{id} uuid -> Result<Ordine> = CreaOrdineDaPreventivoSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.ordini.read" from cookie.sid
   get /ordini/durable/{id} uuid -> Result<Ordine> = CercaOrdineSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.ordini.read" from cookie.sid
   post /ordini/durable/query OrdineQuery -> Result<OrdinePage> = InterrogaOrdiniSqlite
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.ordini.read" from cookie.sid
   post /ordini/durable/{id}/conferma uuid -> Result<Ordine> = ConfermaOrdineSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.ordini.read" from cookie.sid
   post /ordini/durable/{id}/annulla uuid -> Result<Ordine> = AnnullaOrdineSqlite from path.id
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.ordini.read" from cookie.sid
 
 api PortalDemoApi
   auth bearer: HttpAuth = VenditeDemoBearer
@@ -161,6 +246,7 @@ api PortalJwtDemoApi
 
 api PortalRbacDemoApi
   post /rbac/clienti text -> Result<ClientePage> = PaginaClientiRbac from header.authorization
+    guard session RequireBearerClienti from header.authorization
 
 ui AuthUi
   slot kpi.card = DefaultKpiCard
@@ -170,6 +256,7 @@ ui AuthUi
   slot state.empty = DefaultEmptyState
   slot state.error = DefaultErrorState
   page / unit -> Result<HomePage> = PaginaHome
+    public
     kpi totale_utenti "Utenti registrati" "Totale nel sistema"
   page /home uuid -> Result<HomePage> = PaginaHomeUtentePortal from cookie.sid
     kpi totale_utenti "Utenti registrati" "Totale nel sistema"
@@ -207,6 +294,8 @@ ui VenditeUi
     nav hidden
     omit id
   drawer /clienti/{id} uuid -> Result<Cliente> = CercaClienteSqlite from path.id on /clienti
+    guard session RequireSession from cookie.sid
+    guard can RequireSessionPermesso "vendite.clienti.read" from cookie.sid
   page /prodotti uuid -> Result<ProdottoPage> = PaginaProdottiSessione from cookie.sid
   form /prodotti/new Prodotto -> Result<Prodotto> = CreaProdottoSqlite submit /prodotti
   page /listini uuid -> Result<ListinoPage> = PaginaListiniSessione from cookie.sid
@@ -232,18 +321,27 @@ ui VenditeUi
 
 ui VenditeDemoUi
   page /clienti/demo unit -> Result<ClientePage> = PaginaClientiDemoUnit
+    public
   drawer /clienti/demo/{id} uuid -> Result<Cliente> = CercaCliente from path.id on /clienti/demo
+    public
   page /prodotti/demo unit -> Result<ProdottoPage> = PaginaProdottiDemoUnit
+    public
   page /listini/demo unit -> Result<ListinoPage> = PaginaListiniDemoUnit
+    public
   page /preventivi/demo unit -> Result<PreventivoPage> = PaginaPreventiviDemoUnit
+    public
   page /ordini/demo unit -> Result<OrdinePage> = PaginaOrdiniDemoUnit
+    public
 
 api CrmApi
   post /opportunita Opportunita -> Result<Opportunita> = CreaOpportunitaSqlite
     guard session RequireSession from cookie.sid
   get /opportunita/{id} uuid -> Result<Opportunita> = CercaOpportunitaSqlite from path.id
+    guard session RequireSession from cookie.sid
   get /opportunita unit -> Result<List<Opportunita>> = ElencaOpportunita
+    guard session RequireSession from cookie.sid
   post /opportunita/query OpportunitaQuery -> Result<OpportunitaPage> = InterrogaOpportunitaSqlite
+    guard session RequireSession from cookie.sid
   post /opportunita/{id}/avanza uuid -> Result<Opportunita> = AvanzaStadioSqlite from path.id
     guard session RequireSession from cookie.sid
 
@@ -259,20 +357,25 @@ ui CrmUi
     pagination limit = query.limit default 20
     pagination offset = query.offset default 0
   form /opportunita/new Opportunita -> Result<Opportunita> = CreaOpportunitaSqlite submit /opportunita
+    guard session RequireSession from cookie.sid
     title "Nuova opportunità"
     submit_label "Crea opportunità"
     nav hidden
     omit id
     select cliente from OpzioniContattiSqlite value nome label nome
   drawer /opportunita/{id} uuid -> Result<Opportunita> = CercaOpportunitaSqlite from path.id on /opportunita
+    guard session RequireSession from cookie.sid
 
 ui CrmDemoUi
   page /crm/pipeline/demo unit -> Result<OpportunitaPage> = PaginaOpportunitaDemoUnit
+    public
     kanban stadio "Pipeline commerciale (demo)"
 
 api BaseApi
   get /apps/{id} uuid -> Result<Modulo> = CercaModuloSqlite from path.id
+    guard session RequireSession from cookie.sid
   post /apps/query ModuloQuery -> Result<ModuloPage> = InterrogaModuliSqlite
+    guard session RequireSession from cookie.sid
   post /apps/{id}/installa uuid -> Result<Modulo> = InstallaModuloSqlite from path.id
     guard session RequireSession from cookie.sid
   post /apps/{id}/disinstalla uuid -> Result<Modulo> = DisinstallaModuloSqlite from path.id
@@ -290,6 +393,7 @@ ui BaseUi
     pagination offset = query.offset default 0
     gallery "App disponibili"
   drawer /apps/dettaglio/{id} uuid -> Result<Modulo> = CercaModuloSqlite from path.id on /apps/store
+    guard session RequireSession from cookie.sid
   action /apps/installa POST /apps/{id}/installa on /apps/dettaglio/{id} redirect /apps/dettaglio/{id}
   action /apps/disinstalla POST /apps/{id}/disinstalla on /apps/dettaglio/{id} redirect /apps/dettaglio/{id}
 
@@ -297,7 +401,9 @@ api ContattiApi
   post /contatti Contatto -> Result<Contatto> = CreaContattoSqlite
     guard session RequireSession from cookie.sid
   get /contatti/{id} uuid -> Result<Contatto> = CercaContattoSqlite from path.id
+    guard session RequireSession from cookie.sid
   post /contatti/query ContattoQuery -> Result<ContattoPage> = InterrogaContattiSqlite
+    guard session RequireSession from cookie.sid
 
 ui ContattiUi
   page /contatti ListaSessioneInput -> Result<ContattoPage> = PaginaContattiSessione
@@ -310,12 +416,15 @@ ui ContattiUi
     nav hidden
     omit id
   drawer /contatti/{id} uuid -> Result<Contatto> = CercaContattoSqlite from path.id on /contatti
+    guard session RequireSession from cookie.sid
 
 api InventarioApi
   post /inventario Articolo -> Result<Articolo> = CreaArticoloSqlite
     guard session RequireSession from cookie.sid
   get /inventario/{id} uuid -> Result<Articolo> = CercaArticoloSqlite from path.id
+    guard session RequireSession from cookie.sid
   post /inventario/query ArticoloQuery -> Result<ArticoloPage> = InterrogaArticoliSqlite
+    guard session RequireSession from cookie.sid
 
 ui InventarioUi
   page /inventario ListaSessioneInput -> Result<ArticoloPage> = PaginaInventarioSessione
@@ -337,12 +446,15 @@ ui InventarioUi
     nav hidden
     omit id
   drawer /inventario/{id} uuid -> Result<Articolo> = CercaArticoloSqlite from path.id on /inventario
+    guard session RequireSession from cookie.sid
 
 api ProgettiApi
   post /progetti Task -> Result<Task> = CreaTaskSqlite
     guard session RequireSession from cookie.sid
   get /progetti/{id} uuid -> Result<Task> = CercaTaskSqlite from path.id
+    guard session RequireSession from cookie.sid
   post /progetti/query TaskQuery -> Result<TaskPage> = InterrogaTaskSqlite
+    guard session RequireSession from cookie.sid
   post /progetti/{id}/avanza uuid -> Result<Task> = AvanzaTaskSqlite from path.id
     guard session RequireSession from cookie.sid
 
@@ -366,13 +478,16 @@ ui ProgettiUi
     nav hidden
     omit id
   drawer /progetti/dettaglio/{id} uuid -> Result<Task> = CercaTaskSqlite from path.id on /progetti
+    guard session RequireSession from cookie.sid
   action /progetti/avanza POST /progetti/{id}/avanza on /progetti/dettaglio/{id} redirect /progetti/dettaglio/{id}
 
 api ContabilitaApi
   post /contabilita Fattura -> Result<Fattura> = CreaFatturaSqlite
     guard session RequireSession from cookie.sid
   get /contabilita/{id} uuid -> Result<Fattura> = CercaFatturaSqlite from path.id
+    guard session RequireSession from cookie.sid
   post /contabilita/query FatturaQuery -> Result<FatturaPage> = InterrogaFattureSqlite
+    guard session RequireSession from cookie.sid
 
 ui ContabilitaUi
   page /contabilita ListaSessioneInput -> Result<FatturaPage> = PaginaContabilitaSessione
@@ -394,3 +509,4 @@ ui ContabilitaUi
     nav hidden
     omit id
   drawer /contabilita/{id} uuid -> Result<Fattura> = CercaFatturaSqlite from path.id on /contabilita
+    guard session RequireSession from cookie.sid

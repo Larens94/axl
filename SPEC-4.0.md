@@ -72,6 +72,20 @@ Implemented field qualifiers:
 key required optional unique index private readonly
 ```
 
+Two qualifiers and one type are enforced at runtime, not only recorded:
+
+- `unique` — a store `save` whose value already belongs to another record of the
+  same skill fails with `unique_violation:<field>`. Updating the same `id` is
+  allowed. Memory, document, SQLite, PostgreSQL and MySQL stores apply it;
+  the check and the write are two statements, so separate processes sharing one
+  database can still race.
+- `private` — the field never leaves the application: it is removed from HTTP
+  bodies (before response middleware), HTML pages, drawers, modals and select
+  options, including nested entities, lists and maps. Flows still see it.
+- `email` values must look like `local@domain.tld`.
+
+`readonly` and `index` are still descriptive.
+
 ### Enum
 
 ```axl
@@ -119,6 +133,14 @@ AXL validates the declared target and capacity. A skill may expose typed scalar
 `config` values. Config names, types and values are checked, lowered as owned
 Graph IR nodes and delivered to the provider ABI; applications do not hardcode
 provider paths in Rust. Target ABI validation is planned.
+
+For native `rust axl::*` symbols the compiler knows what the runtime ships:
+
+- an unknown symbol is `AXL-I302`, with the closest known name as a repair
+  (`axl::foundation::*` stays reserved for contract-only catalog skills);
+- a store skill must declare the effects its capacity really performs:
+  `save`/`delete` need `effect db.write`; `find`/`find_by`/`list`/`query` need
+  `effect db.read`. A missing effect is `AXL-E003`.
 
 ### Blueprint
 
@@ -408,8 +430,11 @@ An API exposes checked flows without handwritten controllers:
 ```axl
 api CashflowApi
   post /movements Movement -> Result<Movement> = ValidateAndStoreMovement
+    public
   post /movement-by-id uuid -> Result<Movement> = FindMovement
+    public
   post /balance MovementBatch -> money = CalculateLedgerBalance
+    public
 ```
 
 An API can protect all of its routes through an open typed auth capacity:
@@ -455,9 +480,38 @@ the environment variable at invoke time. Provider manifests redact the value.
 Demo plaintext skill config remains allowed for fixtures that have not migrated.
 OAuth demo provider `rust::axl::auth::oauth` implements `authorize_url` and
 `exchange` on the `OAuthClient` capacity (`examples/apps/oauth-boundary.axl`).
-Demo authorization codes use the `axl-demo-{16hex}` shape; `client_id` /
-`client_secret` resolve from `secret("ENV")` at invoke time. HTTP redirect and
-callback routes remain open.
+`exchange` receives `code` and `state`; the offline demo code must be derived
+from that state and the client secret, so it cannot be guessed. The signed-in
+identity is the typed `subject` config. `client_id` / `client_secret` resolve
+from `secret("ENV")` at invoke time. The portal stores each issued state and
+accepts it once.
+
+**Every surface declares who may use it.** A route without an access rule does
+not compile (`AXL-H930`). Accepted rules are:
+
+- one or more nested `guard` lines;
+- a nested `public` line, for intentionally anonymous access;
+- API-level `auth`, which covers all routes of that API.
+
+`public` together with `guard` is `AXL-H931`. The same rule applies to UI
+surfaces, where `guard` and `public` nest under `page`, `drawer`, `modal` and
+`form`. A page, drawer or modal that binds a `cookie` value is accepted as is,
+because its flow receives the session and must check it; the compiler does not
+prove that it does, so prefer a `guard`. A form needs a rule only when a
+`select` reads data; its submit route always carries its own rule. A browser
+refused by a `session` guard on a UI surface is redirected to `/login`.
+
+```axl
+api ClientiApi
+  get /stato unit -> text = Stato
+    public
+  get /clienti/{id} uuid -> Result<Cliente> = CercaCliente from path.id
+    guard session RequireSession from cookie.sid
+
+ui ClientiUi
+  drawer /clienti/scheda/{id} uuid -> Result<Cliente> = CercaCliente from path.id on /clienti
+    guard session RequireSession from cookie.sid
+```
 
 Routes may also declare **per-route guards** that call AXL flows (no application
 logic in Rust). Guards run after API middleware and before bearer auth:
@@ -497,6 +551,7 @@ skill DemoClientGate provides HttpMiddleware
 api GuardedApi
   middleware request: HttpMiddleware = DemoClientGate
   post /guarded/balance MovementBatch -> money = CalculateLedgerBalance
+    public
 ```
 
 Middleware runs in declaration order before auth. The built-in header gate is a
@@ -517,6 +572,7 @@ skill MemoryRateLimit provides RateLimit
 api LimitedApi
   middleware request: RateLimit = MemoryRateLimit
   post /limited/balance MovementBatch -> money = CalculateLedgerBalance
+    public
 ```
 
 The memory adapter is a process-local fixture. Providers remain replaceable;
@@ -543,6 +599,7 @@ skill DemoResponseHeaders provides HttpResponseMiddleware
 api AnnotatedApi
   middleware response: HttpResponseMiddleware = DemoResponseHeaders
   post /annotated/balance MovementBatch -> money = CalculateLedgerBalance
+    public
 ```
 
 Response middleware runs after the flow result is produced. The built-in
@@ -570,6 +627,7 @@ api CorsApi
   middleware request: HttpMiddleware = DemoCorsOrigin
   middleware response: HttpResponseMiddleware = DemoCorsHeaders
   post /cors/balance MovementBatch -> money = CalculateLedgerBalance
+    public
 ```
 
 ### Events
@@ -846,8 +904,11 @@ come directly from a named path, query, header or cookie value:
 
 ```axl
 get /movements/{id} uuid -> Result<Movement> = FindMovement from path.id
+  public
 get /movements/find uuid -> Result<Movement> = FindMovement from query.id
+  public
 get /me text -> text = EchoText from header.x-user
+  public
 get /session text -> text = EchoText from cookie.sid
 ```
 
@@ -861,6 +922,7 @@ An entity input can be assembled from several request surfaces:
 
 ```axl
 post /accounts/{account}/movement-preview MovementPreviewRequest -> Result<Movement> = PreviewMovement
+  public
   bind account = path.account
   bind movement = body
   bind dry_run = query.dry_run
@@ -908,9 +970,11 @@ model as HTTP routes:
 ```axl
 ui BalanceScreen
   page /balance BalanceInput -> money = CalculateBalance
+    public
 
 ui PreventivoScreen
   page /preventivi/{id} uuid -> Result<Preventivo> = CercaPreventivo from path.id
+    public
 ```
 
 A drawer is a detail overlay bound like a templated page, optionally anchored to a list
@@ -919,7 +983,9 @@ page with `on`:
 ```axl
 ui ClienteDrawerUi
   page /clienti unit -> Result<ClientePage> = ListaClienti
+    public
   drawer /clienti/{id} uuid -> Result<Cliente> = DettaglioCliente from path.id on /clienti
+    public
 ```
 
 `render` and `serve` GET emit a side panel (`role="dialog"`) with a close link to `on`.
@@ -930,7 +996,9 @@ A modal is a centered overlay bound like a drawer:
 ```axl
 ui ClienteModalUi
   page /clienti unit -> Result<ClientePage> = ListaClienti
+    public
   modal /clienti/{id}/confirm uuid -> Result<Cliente> = ConfermaCliente from path.id on /clienti
+    public
 ```
 
 `render` and `serve` GET emit a centered dialog (`modal-panel`, `role="dialog"`) with a
@@ -943,6 +1011,7 @@ stat grid (`data-slot="kpi.card"`) instead of hardcoding domain labels:
 ui DashboardUi
   slot kpi.card = DefaultKpiCard
   page / unit -> Result<HomePage> = PaginaHome
+    public
     kpi totale_utenti "Utenti registrati" "Totale nel sistema"
 ```
 
@@ -960,6 +1029,7 @@ has a text label and a numeric value:
 ui DashboardUi
   slot chart.bar = DefaultChartBar
   page / unit -> Result<Dashboard> = PaginaDashboard
+    public
     chart serie "Andamento mensile"
 ```
 
@@ -1007,9 +1077,11 @@ views of the same data:
 ```axl
 ui InventarioUi
   page /inventario ListaSessioneInput -> Result<ArticoloPage> = PaginaInventarioSessione
+    public
     view "Lista" /inventario
     view "Bacheca" /inventario/bacheca
   page /inventario/bacheca ListaSessioneInput -> Result<ArticoloPage> = PaginaInventarioSessione
+    public
     view "Lista" /inventario
     view "Bacheca" /inventario/bacheca
     kanban stato "Stato magazzino"
@@ -1056,6 +1128,7 @@ includes hidden inputs for each template parameter (for example `id` from `ok.id
 ```axl
 ui PreventivoScreen
   page /preventivi/{id} uuid -> Result<Preventivo> = CercaPreventivo from path.id
+    public
   action /preventivi/invia POST /preventivi/{id}/invia redirect /preventivi/{id}
 ```
 
@@ -1174,6 +1247,9 @@ all known compatible providers.
 }
 ```
 
+Unknown types, flows, flow values and entity fields suggest the closest declared
+name as a `likely` `replace` repair (`nomee` -> `nome`).
+
 Implemented repair safety levels:
 
 ```text
@@ -1282,7 +1358,7 @@ generate a complete production application. `providers/providers.json` uses
 - branch statement blocks and mutable variables;
 - generated standalone Rust handlers and React components from Graph IR;
 - streaming HTTP bodies;
-- production auth adapters (secret references, OAuth);
+- production OAuth adapter (network token exchange);
 - SQL relationships and target-specific schema evolution beyond versioned
   history markers;
 - native ABI verification;
@@ -1291,7 +1367,7 @@ generate a complete production application. `providers/providers.json` uses
 - blueprint package registry;
 - cross-package blueprint overlays and package lockfiles;
 - runtime behavior for state, actions, errors and policies;
-- effect budgets and capability policy enforcement;
+- effect budgets, capability policy and effect enforcement outside native stores;
 - source maps from generated target code;
 - AI and agent runtime execution;
 - stable backward compatibility.
@@ -1323,6 +1399,7 @@ executable (`form-validation-boundary.axl`).
   including transactions and migrations.
 - `examples/apps/import-demo.axl` — multi-file import of a shared module.
 - `examples/apps/import-diamond-demo.axl` — diamond import merges shared email once.
+- `examples/apps/enforced-boundary.axl` — access, `unique`, `private`, `email` and store effects enforced end to end.
 - `examples/apps/oauth-boundary.axl` — OAuth capacity + demo `rust::axl::auth::oauth` provider.
 - `examples/apps/postgres-boundary.axl` — PostgreSQL store, tx and migrate providers.
 - `examples/apps/mysql-boundary.axl` — MySQL store, tx and migrate providers.

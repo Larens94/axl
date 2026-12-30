@@ -1,0 +1,19 @@
+axl 4
+app NativeEffects
+
+entity Nota
+  id: uuid key
+  testo: text required
+
+capacity ArchivioNote
+  op save Nota -> Result<Nota>
+  op find uuid -> Result<Nota> idempotent
+
+skill NoteSolaLettura provides ArchivioNote
+  native rust axl::store::sqlite
+  effect db.read
+
+skill NoteRefuso provides ArchivioNote
+  native rust axl::store::sqlit
+  effect db.read
+  effect db.write

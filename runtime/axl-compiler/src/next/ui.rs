@@ -39,6 +39,29 @@ pub fn matches_exact_ui_path(graph: &GraphIr, path: &str) -> bool {
     })
 }
 
+/// Node served at `path` for one surface kind, exact paths before templates.
+pub(crate) fn find_surface<'a>(
+    graph: &'a GraphIr,
+    kind: &str,
+    path: &str,
+) -> Option<&'a super::ir::GraphNode> {
+    match kind {
+        "page" => find_page(graph, path).map(|(node, _)| node),
+        "ui_drawer" => find_drawer(graph, path).map(|(node, _)| node),
+        "ui_modal" => find_modal(graph, path).map(|(node, _)| node),
+        _ => {
+            let normalized = normalize_path(path);
+            graph.nodes.iter().find(|node| {
+                node.kind == kind
+                    && node
+                        .metadata
+                        .get("path")
+                        .is_some_and(|value| normalize_path(value) == normalized)
+            })
+        }
+    }
+}
+
 pub fn page_requires_session(graph: &GraphIr, path: &str) -> bool {
     find_page(graph, path)
         .map(|(page, _)| {
@@ -333,8 +356,9 @@ pub fn render_page_with_runtime(
         .and_then(|value| value.split_once("->").map(|(_, output)| output.to_string()))
         .unwrap_or_else(|| "text".to_string());
     let input = bind_page_input(graph, page, path, input, headers)?;
-    let data = runtime::evaluate_flow_with_runtime(graph, &flow, input, provider_runtime)
+    let mut data = runtime::evaluate_flow_with_runtime(graph, &flow, input, provider_runtime)
         .map_err(|error| error.0)?;
+    runtime::redact_private(graph, &output_type, &mut data);
     let html = render_page_html(graph, page, &graph.app, path, &output_type, &data);
     Ok(UiRenderResult {
         path: path.into(),
@@ -365,8 +389,9 @@ pub fn render_drawer_with_runtime(
         .and_then(|value| value.split_once("->").map(|(_, output)| output.to_string()))
         .unwrap_or_else(|| "text".to_string());
     let input = bind_page_input(graph, drawer, path, input, headers)?;
-    let data = runtime::evaluate_flow_with_runtime(graph, &flow, input, provider_runtime)
+    let mut data = runtime::evaluate_flow_with_runtime(graph, &flow, input, provider_runtime)
         .map_err(|error| error.0)?;
+    runtime::redact_private(graph, &output_type, &mut data);
     let close_href = drawer
         .metadata
         .get("on")
@@ -401,8 +426,9 @@ pub fn render_modal_with_runtime(
         .and_then(|value| value.split_once("->").map(|(_, output)| output.to_string()))
         .unwrap_or_else(|| "text".to_string());
     let input = bind_page_input(graph, modal, path, input, headers)?;
-    let data = runtime::evaluate_flow_with_runtime(graph, &flow, input, provider_runtime)
+    let mut data = runtime::evaluate_flow_with_runtime(graph, &flow, input, provider_runtime)
         .map_err(|error| error.0)?;
+    runtime::redact_private(graph, &output_type, &mut data);
     let close_href = modal
         .metadata
         .get("on")
@@ -475,11 +501,19 @@ fn collect_form_select_options(
         };
         let value_field = select.metadata.get("value").map_or("id", String::as_str);
         let label_field = select.metadata.get("label").map_or("nome", String::as_str);
-        let Ok(data) =
+        let Ok(mut data) =
             runtime::evaluate_flow_with_runtime(graph, flow, Value::Null, provider_runtime)
         else {
             continue;
         };
+        if let Some((_, output)) = graph
+            .nodes
+            .iter()
+            .find(|node| node.kind == "flow" && &node.name == flow)
+            .and_then(|node| node.type_name.as_deref()?.split_once("->"))
+        {
+            runtime::redact_private(graph, output, &mut data);
+        }
         let payload = data.get("ok").unwrap_or(&data);
         let items = match payload {
             Value::Array(items) => Some(items.clone()),
@@ -3326,6 +3360,7 @@ fn entity_field_names(graph: &GraphIr, entity_name: &str) -> Vec<String> {
         .map(|entity| {
             children(graph, &entity.id, "field")
                 .into_iter()
+                .filter(|field| !runtime::has_qualifier(field, "private"))
                 .map(|field| field.name.clone())
                 .collect()
         })
@@ -3741,6 +3776,7 @@ flow CalculateBalance BalanceInput -> money
 
 ui BalanceScreen
   page /balance BalanceInput -> money = CalculateBalance
+    public
 "#;
 
     const MOVEMENT_UI: &str = r#"axl 4
@@ -3774,6 +3810,7 @@ flow BuildMovementView Movement -> MovementView
 
 ui MovementScreen
   page /view Movement -> MovementView = BuildMovementView
+    public
 "#;
 
     const FORM_UI: &str = r#"axl 4
@@ -3796,9 +3833,11 @@ flow CreaCliente Cliente -> Result<Cliente>
 
 api ClienteApi
   post /clienti Cliente -> Result<Cliente> = CreaCliente
+    public
 
 ui ClienteScreen
   page /clienti unit -> text = EchoClienti
+    public
   form /clienti/new Cliente -> Result<Cliente> = CreaCliente submit /clienti
 
 flow EchoClienti unit -> text
@@ -3861,7 +3900,9 @@ flow Ordini unit -> text
   return "ordini"
 ui Screen
   page /clienti unit -> text = Lista
+    public
   page /ordini unit -> text = Ordini
+    public
 "#;
         let graph = compile_source(SOURCE).unwrap().graph;
         let manifest = ui_manifest(&graph);
@@ -3895,6 +3936,7 @@ flow Home unit -> Result<HomePage>
 ui Screen
   slot kpi.card = DefaultKpiCard
   page / unit -> Result<HomePage> = Home
+    public
     kpi totale_utenti "Utenti" "Totale"
 "#;
         let graph = compile_source(SOURCE).unwrap().graph;
@@ -3938,6 +3980,7 @@ flow Home unit -> Result<Dashboard>
   return home
 ui Screen
   page / unit -> Result<Dashboard> = Home
+    public
     chart serie "Serie"
 "#;
         let graph = compile_source(SOURCE).unwrap().graph;
@@ -3987,6 +4030,7 @@ flow Pipeline unit -> Result<OpportunitaPage>
   return page
 ui Screen
   page /pipeline unit -> Result<OpportunitaPage> = Pipeline
+    public
     kanban stadio "Pipeline"
 "#;
         let graph = compile_source(SOURCE).unwrap().graph;
@@ -4037,6 +4081,7 @@ flow Apps unit -> Result<ModuloPage>
   return page
 ui Screen
   page /apps unit -> Result<ModuloPage> = Apps
+    public
     gallery "Le tue app" link rotta
 "#;
         let graph = compile_source(SOURCE).unwrap().graph;
@@ -4078,11 +4123,14 @@ flow Crea Task -> Result<Task>
   return input
 api Api
   post /task Task -> Result<Task> = Crea
+    public
 ui Screen
   page /task unit -> Result<TaskPage> = Elenco
+    public
     view "Elenco" /task
     view "Bacheca" /task/bacheca
   page /task/bacheca unit -> Result<TaskPage> = Elenco
+    public
     view "Elenco" /task
     view "Bacheca" /task/bacheca
   form /task/new Task -> Result<Task> = Crea submit /task
@@ -4137,8 +4185,10 @@ flow Crea Opportunita -> Result<Opportunita>
   return input
 api Api
   post /opp Opportunita -> Result<Opportunita> = Crea
+    public
 ui Screen
   form /opp/new Opportunita -> Result<Opportunita> = Crea submit /opp
+    public
     select cliente from OpzioniContatti value nome label nome
 "#;
         let graph = compile_source(SOURCE).unwrap().graph;
@@ -4180,6 +4230,7 @@ flow Dettaglio unit -> Result<Rec>
   return r
 ui Screen
   page /r unit -> Result<Rec> = Dettaglio
+    public
 "#;
         let graph = compile_source(SOURCE).unwrap().graph;
         let rendered = render_page(&graph, "/r", json!(null)).unwrap();
@@ -4259,7 +4310,9 @@ entity Cliente
   nome: text required
 api Api
   post /auth/login LoginInput -> Result<LoginResult> = Login
+    public
   post /clienti Cliente -> Result<Cliente> = CreaCliente
+    public
 ui Screen
   form /login LoginInput -> Result<LoginResult> = Login submit /auth/login
     title "Accedi"
@@ -4310,6 +4363,7 @@ flow Lista unit -> Result<PreventivoPage>
   return pagina
 ui Screen
   page /preventivi/demo unit -> Result<PreventivoPage> = Lista
+    public
 "#;
         let graph = compile_source(SOURCE).unwrap().graph;
         let rendered = render_page(&graph, "/preventivi/demo", json!(null)).unwrap();
@@ -4364,9 +4418,11 @@ flow InviaPreventivo uuid -> Result<Preventivo>
 
 api PreventivoApi
   post /preventivi/demo/{id}/invia uuid -> Result<Preventivo> = InviaPreventivo from path.id
+    public
 
 ui PreventivoScreen
   page /preventivi/{id} uuid -> Result<Preventivo> = CercaPreventivo from path.id
+    public
   action /preventivi/demo/invia POST /preventivi/demo/{id}/invia redirect /preventivi/{id}
 "#;
 
@@ -4427,10 +4483,13 @@ flow CreaOrdine uuid -> Result<Preventivo>
 
 api OrdineApi
   post /ordini/da-preventivo/{id} uuid -> Result<Preventivo> = CreaOrdine from path.id
+    public
 
 ui PreventivoScreen
   page /preventivi/{id} uuid -> Result<Preventivo> = CercaPreventivo from path.id
+    public
   page /ordini/{id} uuid -> Result<Preventivo> = CercaPreventivo from path.id
+    public
   action /preventivi/ordine POST /ordini/da-preventivo/{id} on /preventivi/{id} redirect /ordini/{id}
 "#;
 
@@ -4476,7 +4535,9 @@ flow CercaPreventivo uuid -> Result<Preventivo>
 
 ui PreventivoScreen
   page /preventivi unit -> Result<PreventivoPage> = PaginaPreventivi
+    public
   page /preventivi/{id} uuid -> Result<Preventivo> = CercaPreventivo from path.id
+    public
 "#;
 
     #[test]
@@ -4527,6 +4588,7 @@ flow DettaglioPreventivo unit -> Result<Preventivo>
 
 ui PreventivoScreen
   page /preventivi unit -> Result<Preventivo> = DettaglioPreventivo
+    public
 "#;
 
     #[test]
@@ -4557,7 +4619,9 @@ flow Dettaglio uuid -> Result<Cliente>
   return c
 ui Screen
   page /clienti unit -> text = Lista
+    public
   drawer /clienti/{id} uuid -> Result<Cliente> = Dettaglio from path.id on /clienti
+    public
 "#;
         let graph = compile_source(SOURCE).unwrap().graph;
         let manifest = ui_manifest(&graph);
@@ -4594,7 +4658,9 @@ flow Conferma uuid -> Result<Cliente>
   return c
 ui Screen
   page /clienti unit -> text = Lista
+    public
   modal /clienti/{id}/confirm uuid -> Result<Cliente> = Conferma from path.id on /clienti
+    public
 "#;
         let graph = compile_source(SOURCE).unwrap().graph;
         let manifest = ui_manifest(&graph);

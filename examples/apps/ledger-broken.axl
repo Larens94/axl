@@ -6,7 +6,9 @@ import "./ledger-domain.axl"
 
 api LibroCassaApiBroken
   post /voci Voce -> Result<Voce> = RegistraVoce
+    public
   post /saldo SaldoInput -> money = CalcolaSaldoRotto
+    public
 
 flow CalcolaSaldoRotto SaldoInput -> money
   let saldo = input.entrate - input.uscite
@@ -14,4 +16,6 @@ flow CalcolaSaldoRotto SaldoInput -> money
 
 ui LibroCassaUiBroken
   page /saldo SaldoInput -> money = CalcolaSaldoRotto
+    public
   page /voci VoceQuery -> Result<VocePage> = PaginaVoci
+    public

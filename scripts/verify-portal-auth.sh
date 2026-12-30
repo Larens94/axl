@@ -92,11 +92,30 @@ rm -f ./build/portal-auth.db ./build/vendite.db
   test "$ready" -eq 1
   curl -s -D - -o /dev/null --max-time 2 "http://127.0.0.1:${OAUTH_PORT}/auth/oauth/start" \
     | grep -qi '^location:.*client_id=demo'
-  "${BIN[@]}" eval "$PORTAL" BootstrapPortalProd examples/apps/inputs/unit.json >/dev/null
-  CODE=$(python3 -c "import hashlib; print('axl-demo-'+hashlib.sha256(b'demo:demo-state').hexdigest()[:16])")
-  curl -s -D - -o /dev/null --max-time 2 \
-    "http://127.0.0.1:${OAUTH_PORT}/auth/oauth/callback?code=${CODE}&state=demo-state" \
-    | grep -qi '^location:.*/home'
+  LOGIN_COOKIE='^set-cookie: sid='
+  callback() {
+    curl -s -D - -o /dev/null --max-time 2 \
+      "http://127.0.0.1:${OAUTH_PORT}/auth/oauth/callback?code=$1&state=$2"
+  }
+  STATE=$(curl -s -D - -o /dev/null --max-time 2 "http://127.0.0.1:${OAUTH_PORT}/auth/oauth/start" \
+    | sed -nE 's/^location:.*[?&]state=([^&[:space:]]+).*/\1/Ip')
+  test -n "$STATE"
+  demo_code() {
+    python3 -c "import hashlib,sys; print('axl-demo-'+hashlib.sha256(('demo:'+sys.argv[1]).encode()).hexdigest()[:16])" "$1"
+  }
+  # Unknown state, even with a matching code, and forged code never log in.
+  FORGED=$(callback "$(demo_code demo-state)" demo-state)
+  if grep -qi "$LOGIN_COOKIE" <<<"$FORGED"; then echo 'forged OAuth login accepted' >&2; exit 1; fi
+  FORGED=$(callback axl-demo-0000000000000000 "$STATE")
+  if grep -qi "$LOGIN_COOKIE" <<<"$FORGED"; then echo 'forged OAuth login accepted' >&2; exit 1; fi
+  STATE=$(curl -s -D - -o /dev/null --max-time 2 "http://127.0.0.1:${OAUTH_PORT}/auth/oauth/start" \
+    | sed -nE 's/^location:.*[?&]state=([^&[:space:]]+).*/\1/Ip')
+  LOGIN=$(callback "$(demo_code "$STATE")" "$STATE")
+  grep -qi '^location:.*/home' <<<"$LOGIN"
+  grep -qi "$LOGIN_COOKIE" <<<"$LOGIN"
+  # The state is single use.
+  REPLAY=$(callback "$(demo_code "$STATE")" "$STATE")
+  if grep -qi "$LOGIN_COOKIE" <<<"$REPLAY"; then echo 'replayed OAuth state accepted' >&2; exit 1; fi
 )
 
 echo "== route guards in HTTP manifest (session + can on VenditeApi POST /clienti) =="
@@ -161,8 +180,6 @@ rm -f ./build/portal-auth.db ./build/vendite.db
     -H 'content-type: application/json' \
     -d '{"id":"cliente-guard","nome":"Guard","email":"g@example.com","budget":1,"stato":"attivo"}' \
     | jq -e '.error == "session_required"'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${GPORT}/auth/init-demo" \
-    -H 'content-type: application/json' -d 'null' >/dev/null
   SID=$(curl -sf --max-time 2 -X POST "http://127.0.0.1:${GPORT}/auth/login" \
     -H 'content-type: application/json' \
     -d '{"email":"admin@example.com","password":"admin123"}' | jq -r '.ok.session_id')
@@ -172,7 +189,26 @@ rm -f ./build/portal-auth.db ./build/vendite.db
     -d '{"id":"cliente-guard","nome":"Guard","email":"g@example.com","budget":1,"stato":"attivo"}' \
     | jq -e '.ok.id == "cliente-guard"'
   curl -s --max-time 2 -H "Cookie: sid=${SID}" "http://127.0.0.1:${GPORT}/auth/admin/utenti" \
-    | jq -e '.ok.total >= 2'
+    | jq -e '.ok.total >= 2 and ([.ok.items[] | has("password_hash")] | any | not)'
+  # Every data route refuses anonymous callers.
+  for path in clienti clienti/cliente-001 preventivi ordini prodotti listini opportunita \
+    contatti/contatto-001 inventario/articolo-001 progetti/task-001 contabilita/fattura-001 \
+    apps/mod-crm clienti/durable/cliente-001 preventivi/durable/preventivo-001; do
+    test "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${GPORT}/${path}")" = 401 \
+      || { echo "anonymous read allowed on /${path}" >&2; exit 1; }
+  done
+  # Their HTML drawers send browsers to the login page.
+  for path in clienti/cliente-001 contatti/contatto-001 opportunita/new; do
+    curl -s -D - -o /dev/null -H 'accept: text/html' --max-time 2 "http://127.0.0.1:${GPORT}/${path}" \
+      | grep -qi '^location: /login' || { echo "anonymous HTML allowed on /${path}" >&2; exit 1; }
+  done
+  # Emails are unique.
+  register() {
+    curl -s --max-time 2 -X POST "http://127.0.0.1:${GPORT}/auth/register" \
+      -H 'content-type: application/json' -d @examples/apps/inputs/auth-register.json
+  }
+  register | jq -e '.ok.email == "nuovo@example.com" and (.ok | has("password_hash") | not)'
+  register | jq -e '.error == "unique_violation:email"'
   curl -sf --max-time 2 -H "Cookie: sid=${SID}" "http://127.0.0.1:${GPORT}/clienti/query" \
     -H 'content-type: application/json' \
     -d '{"order_by":"nome","direction":"asc","limit":10,"offset":0}' \

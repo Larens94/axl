@@ -396,22 +396,7 @@ pub fn format(program: &Program) -> String {
                             output.push(format!("    bind {target} = {source}"));
                         }
                     }
-                    for guard in &route.guards {
-                        let binding = guard
-                            .name
-                            .as_ref()
-                            .map(|name| format!(" from {}.{name}", guard.source))
-                            .unwrap_or_else(|| format!(" from {}", guard.source));
-                        let param = guard
-                            .param
-                            .as_ref()
-                            .map(|value| format!(" \"{value}\""))
-                            .unwrap_or_default();
-                        output.push(format!(
-                            "    guard {} {}{}{}",
-                            guard.kind, guard.flow, param, binding
-                        ));
-                    }
+                    append_access(&mut output, &route.guards, route.public);
                 }
             }
             Declaration::Ui(ui) => {
@@ -426,6 +411,7 @@ pub fn format(program: &Program) -> String {
                         "  page {} {} -> {} = {}{}",
                         page.path, page.input, page.output, page.flow, binding
                     ));
+                    append_access(&mut output, &page.guards, page.public);
                     if page.input_source == "composite" {
                         for binding in &page.bindings {
                             let target = binding.target.as_deref().unwrap_or_default();
@@ -521,6 +507,7 @@ pub fn format(program: &Program) -> String {
                         "  form {} {} -> {} = {}{}{}",
                         form.path, form.entity, form.output, form.flow, submit, redirect
                     ));
+                    append_access(&mut output, &form.guards, form.public);
                     if let Some(title) = &form.title {
                         output.push(format!("    title \"{}\"", title.replace('"', "\\\"")));
                     }
@@ -589,6 +576,7 @@ pub fn format(program: &Program) -> String {
                         "  drawer {} {} -> {} = {}{}{}",
                         drawer.path, drawer.input, drawer.output, drawer.flow, binding, on
                     ));
+                    append_access(&mut output, &drawer.guards, drawer.public);
                 }
                 for modal in &ui.modals {
                     let binding = modal
@@ -605,6 +593,7 @@ pub fn format(program: &Program) -> String {
                         "  modal {} {} -> {} = {}{}{}",
                         modal.path, modal.input, modal.output, modal.flow, binding, on
                     ));
+                    append_access(&mut output, &modal.guards, modal.public);
                 }
             }
             Declaration::Agent(agent) => {
@@ -667,6 +656,28 @@ fn list_literal_items(source: &str) -> Option<Vec<&str>> {
     }
     items.push(item);
     Some(items)
+}
+
+fn append_access(output: &mut Vec<String>, guards: &[ApiRouteGuard], public: bool) {
+    for guard in guards {
+        let binding = guard
+            .name
+            .as_ref()
+            .map(|name| format!(" from {}.{name}", guard.source))
+            .unwrap_or_else(|| format!(" from {}", guard.source));
+        let param = guard
+            .param
+            .as_ref()
+            .map(|value| format!(" \"{value}\""))
+            .unwrap_or_default();
+        output.push(format!(
+            "    guard {} {}{}{}",
+            guard.kind, guard.flow, param, binding
+        ));
+    }
+    if public {
+        output.push("    public".into());
+    }
 }
 
 fn append_values(output: &mut Vec<String>, keyword: &str, values: &[String]) {

@@ -13,5 +13,8 @@ flow Home unit -> text
 
 ui ShellUi
   page / unit -> text = Home
+    public
   page /clienti unit -> text = ListaClienti
+    public
   page /ordini unit -> text = ListaOrdini
+    public

@@ -5,21 +5,36 @@ import "./ledger-domain.axl"
 
 api LibroCassaApi
   post /voci Voce -> Result<Voce> = RegistraVoce
+    public
   get /voci/{id} uuid -> Result<Voce> = CercaVoce from path.id
+    public
   get /voci unit -> Result<List<Voce>> = ElencaVoci
+    public
   post /voci/query VoceQuery -> Result<VocePage> = InterrogaVoci
+    public
   post /saldo SaldoInput -> money = CalcolaSaldo
+    public
   get /saldo SaldoInput -> money = CalcolaSaldo
+    public
     bind entrate = query.entrate
     bind uscite = query.uscite
   post /saldo/archivio VoceQuery -> Result<money> = SaldoArchivio
+    public
   post /voci/elenco ElencoVoci -> money = CalcolaSaldoElenco
+    public
   post /voci/entrate ElencoVoci -> List<Voce> = FiltraEntrate
+    public
   post /voci/durable Voce -> Result<Voce> = RegistraVoceSqlite
+    public
   get /voci/durable/{id} uuid -> Result<Voce> = CercaVoceSqlite from path.id
+    public
   post /voci/durable/query VoceQuery -> Result<VocePage> = InterrogaVociSqlite
+    public
 
 ui LibroCassaUi
   page /saldo SaldoInput -> money = CalcolaSaldo
+    public
   page /voci PaginaVociDemoInput -> Result<VocePage> = PaginaVociDemo
+    public
   page /voci/demo unit -> Result<VocePage> = PaginaVociDemoUnit
+    public

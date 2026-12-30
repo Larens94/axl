@@ -682,6 +682,23 @@ code from `AXL-J901` through `AXL-J908`. The twenty-sixth must include
 include `AXL-D903`. File-based import invalid examples must report `AXL-P931`
 (`import-missing.axl`) and `AXL-N002` (`import-duplicate.axl`).
 
+`examples/invalid/access-undeclared.axl` must include `AXL-H930` for a route, a
+page and a drawer, plus `AXL-H931`. `examples/invalid/native-effects.axl` must
+include `AXL-E003` and `AXL-I302`.
+
+### Enforced rules
+
+```sh
+cargo test -p axl-compiler --test documented_examples
+./scripts/verify-portal-auth.sh
+```
+
+The tests prove `unique`, `private`, `email` and guarded UI surfaces on
+`examples/apps/enforced-boundary.axl`. The script starts the portal and requires
+401 on every data route without a session, a login redirect on HTML drawers,
+rejection of forged and replayed OAuth callbacks, and no `password_hash` in any
+response.
+
 ## 9. Verify canonical formatting and transport
 
 ```sh

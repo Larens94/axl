@@ -1,6 +1,10 @@
 use axl_compiler::compile_source;
 
-const EXAMPLES: [(&str, &str); 13] = [
+const EXAMPLES: [(&str, &str); 14] = [
+    (
+        "enforced-boundary",
+        include_str!("../../../examples/apps/enforced-boundary.axl"),
+    ),
     (
         "store",
         include_str!("../../../examples/blocks/01-store.axl"),
@@ -69,6 +73,22 @@ fn every_documented_example_compiles_and_round_trips() {
 #[test]
 fn documented_invalid_examples_report_stable_codes() {
     let cases = [
+        (
+            "AXL-H930",
+            include_str!("../../../examples/invalid/access-undeclared.axl"),
+        ),
+        (
+            "AXL-H931",
+            include_str!("../../../examples/invalid/access-undeclared.axl"),
+        ),
+        (
+            "AXL-E003",
+            include_str!("../../../examples/invalid/native-effects.axl"),
+        ),
+        (
+            "AXL-I302",
+            include_str!("../../../examples/invalid/native-effects.axl"),
+        ),
         (
             "AXL-O401",
             include_str!("../../../examples/invalid/closed-blueprint.axl"),
@@ -1597,4 +1617,138 @@ fn agent_authored_ledger_compiles_and_renders_saldo() {
     let rendered = ui::render_page(&compilation.graph, "/saldo", saldo_input).unwrap();
     assert_eq!(rendered.data, serde_json::json!(108000));
     assert!(rendered.html.contains("108000"));
+}
+
+fn enforced_boundary() -> axl_compiler::next::ir::GraphIr {
+    compile_source(include_str!("../../../examples/apps/enforced-boundary.axl"))
+        .unwrap()
+        .graph
+}
+
+#[test]
+fn undeclared_access_is_reported_on_every_surface_kind() {
+    let diagnostics = compile_source(include_str!(
+        "../../../examples/invalid/access-undeclared.axl"
+    ))
+    .unwrap_err();
+    let undeclared = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "AXL-H930")
+        .map(|diagnostic| diagnostic.message.split(' ').next().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(undeclared, ["route", "page", "drawer"]);
+}
+
+#[test]
+fn unknown_names_suggest_the_closest_declaration() {
+    let source = "axl 4\napp Typo\nentity Cliente\n  nome: text required\n\
+                  flow Nome Cliente -> text\n  return input.nomee\n\
+                  flow Tipo Clinte -> text\n  return \"x\"\n\
+                  flow Chiama Cliente -> text\n  run x = Nomme(input)\n  return x\n";
+    let replacements = compile_source(source)
+        .unwrap_err()
+        .into_iter()
+        .flat_map(|diagnostic| diagnostic.repairs)
+        .filter_map(|repair| repair.replacement)
+        .collect::<Vec<_>>();
+    for expected in ["nome", "Cliente", "Nome"] {
+        assert!(
+            replacements.iter().any(|value| value == expected),
+            "{expected} missing from {replacements:?}"
+        );
+    }
+}
+
+#[test]
+fn unique_and_email_are_enforced_by_every_embedded_store() {
+    use axl_compiler::next::runtime::{BuiltinRuntime, evaluate_flow_with_runtime};
+    use serde_json::json;
+    let graph = enforced_boundary();
+    for flow in ["SaveAccount", "SaveAccountSqlite"] {
+        let mut runtime = BuiltinRuntime::new().unwrap();
+        let mut save = |id: &str, email: &str| {
+            let input = json!({"id": id, "email": email, "password_hash": "h"});
+            evaluate_flow_with_runtime(&graph, flow, input, &mut runtime)
+        };
+        assert!(save("a", "ada@example.com").unwrap().get("ok").is_some());
+        assert!(
+            save("a", "ada@example.com").unwrap().get("ok").is_some(),
+            "updating the same record is allowed"
+        );
+        assert_eq!(
+            save("b", "ada@example.com").unwrap(),
+            json!({"error": "unique_violation:email"})
+        );
+        for invalid in [
+            "ada",
+            "@example.com",
+            "ada@example",
+            "a b@example.com",
+            "a@b@c.it",
+        ] {
+            assert!(save("c", invalid).is_err(), "{flow} accepted '{invalid}'");
+        }
+    }
+}
+
+#[test]
+fn private_fields_and_guarded_surfaces_stay_closed_over_http() {
+    use axl_compiler::next::http::dispatch_with_headers;
+    use axl_compiler::next::runtime::BuiltinRuntime;
+    use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+    let graph = enforced_boundary();
+    let mut runtime = BuiltinRuntime::new().unwrap();
+    let headers = |values: &[(&str, &str)]| {
+        values
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let html = ("accept", "text/html");
+    let session = ("cookie", "sid=sid-demo");
+    let account = json!({"id": "a", "email": "ada@example.com", "password_hash": "TOP-SECRET"});
+    let created = dispatch_with_headers(
+        &graph,
+        &mut runtime,
+        "post",
+        "/accounts",
+        account,
+        &headers(&[]),
+    );
+    assert_eq!(
+        created.body,
+        json!({"ok": {"id": "a", "email": "ada@example.com"}})
+    );
+    let mut get = |path: &str, values: &[(&str, &str)]| {
+        dispatch_with_headers(
+            &graph,
+            &mut runtime,
+            "get",
+            path,
+            Value::Null,
+            &headers(values),
+        )
+    };
+    assert_eq!(get("/accounts/a", &[]).status, 401);
+    let found = get("/accounts/a", &[session]);
+    assert_eq!(found.status, 200);
+    assert!(!found.body.to_string().contains("TOP-SECRET"));
+
+    let list = get("/directory", &[html]);
+    assert_eq!(list.status, 200);
+    let list = list.body.to_string();
+    assert!(list.contains("ada@example.com"));
+    assert!(!list.contains("TOP-SECRET") && !list.contains("password_hash"));
+
+    let anonymous = get("/directory/a", &[html]);
+    assert_eq!(anonymous.status, 302);
+    assert!(anonymous.headers["location"].starts_with("/login"));
+    assert_eq!(
+        get("/directory/a", &[html, ("cookie", "sid=forged")]).status,
+        302
+    );
+    let drawer = get("/directory/a", &[html, session]);
+    assert_eq!(drawer.status, 200);
+    assert!(!drawer.body.to_string().contains("TOP-SECRET"));
 }

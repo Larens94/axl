@@ -7,8 +7,11 @@ Rust controllers.
 ```axl
 api CashflowApi
   post /movements Movement -> Result<Movement> = ValidateAndStoreMovement
+    public
   post /movement-by-id uuid -> Result<Movement> = FindMovement
+    public
   post /balance MovementBatch -> money = CalculateLedgerBalance
+    public
 ```
 
 Auth is an open capacity attached to an API, not controller-specific Rust:
@@ -43,6 +46,7 @@ capacity HttpMiddleware
 api GuardedCashflowApi
   middleware request: HttpMiddleware = CashflowClientGate
   post /guarded/balance MovementBatch -> money = CalculateLedgerBalance
+    public
 ```
 
 Each request middleware runs before auth. Providers may transform the envelope or
@@ -64,6 +68,7 @@ skill MemoryRateLimit provides RateLimit
 api LimitedCashflowApi
   middleware request: RateLimit = MemoryRateLimit
   post /limited/balance MovementBatch -> money = CalculateLedgerBalance
+    public
 ```
 
 Exhaustion maps to HTTP 429 (`rate_limit_exceeded`). The memory skill is a
@@ -91,6 +96,7 @@ api CorsCashflowApi
   middleware request: HttpMiddleware = CashflowCorsOrigin
   middleware response: HttpResponseMiddleware = CashflowCorsHeaders
   post /cors/balance MovementBatch -> money = CalculateLedgerBalance
+    public
 ```
 
 Response middleware uses the same declaration form with phase `response` and a
@@ -108,6 +114,7 @@ capacity HttpResponseMiddleware
 api AnnotatedCashflowApi
   middleware response: HttpResponseMiddleware = CashflowResponseHeaders
   post /annotated/balance MovementBatch -> money = CalculateLedgerBalance
+    public
 ```
 
 Response middleware runs after the flow. The built-in
@@ -218,8 +225,11 @@ query, header or cookie value without a handwritten extractor:
 
 ```axl
 get /movements/{id} uuid -> Result<Movement> = FindDurableMovement from path.id
+  public
 get /movements/find uuid -> Result<Movement> = FindDurableMovement from query.id
+  public
 get /me text -> text = EchoText from header.x-user
+  public
 get /session text -> text = EchoText from cookie.sid
 ```
 
@@ -232,6 +242,7 @@ Composite entity inputs join multiple surfaces explicitly:
 
 ```axl
 post /accounts/{account}/movement-preview MovementPreviewRequest -> Result<Movement> = PreviewMovement
+  public
   bind account = path.account
   bind movement = body
   bind dry_run = query.dry_run
@@ -253,7 +264,8 @@ The compiler verifies:
 - absolute exact or whole-segment template paths;
 - unique routes locally and across APIs;
 - known input/output types;
-- a declared target flow with exactly the same signature.
+- a declared target flow with exactly the same signature;
+- an access rule on every route: `guard`, `public` or API-level `auth` (`AXL-H930`).
 
 Routes become `api` and `route` nodes plus `dispatch` edges in Graph IR and
 Packed IR. `targets/http/routes.json` uses protocol `axl-http/1`.

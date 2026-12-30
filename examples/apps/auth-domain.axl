@@ -40,8 +40,8 @@ skill AuthDemoJwtDecoder provides JwtDecoder
 
 entity Utente
   id: uuid key
-  email: text required
-  password_hash: text required
+  email: text required unique
+  password_hash: text required private
   nome: text optional
   attivo: bool required
   permessi: List<text> required
@@ -761,8 +761,14 @@ flow SeedUtentiSqlite unit -> Result<List<Utente>>
     nome = "Venditore Demo"
     attivo = true
     permessi = permessi_venditore
-  call s1 = store.save(admin)?
-  call s2 = store.save(venditore)?
+  // Never overwrite an existing account: a restart must not reset its password.
+  call esistenti = store.list(input)?
+  fold admin_effettivo: Utente = esistenti from admin as utente
+    next = if utente.id == admin.id then utente else value
+  fold venditore_effettivo: Utente = esistenti from venditore as utente
+    next = if utente.id == venditore.id then utente else value
+  call s1 = store.save(admin_effettivo)?
+  call s2 = store.save(venditore_effettivo)?
   return [s1, s2]
 
 flow SeedUtenteRuoliSqlite unit -> Result<List<UtenteRuolo>>
@@ -921,6 +927,14 @@ flow VerificaAuthorization BearerAuthInput -> Result<uuid>
     utente_id = utente_id
     codice = input.permesso
   run _ = RichiediPermesso(check)?
+  return utente_id
+
+// HTTP guard: a bearer token whose user may read clients.
+flow RequireBearerClienti text -> Result<uuid>
+  make auth: BearerAuthInput
+    authorization = input
+    permesso = "vendite.clienti.read"
+  run utente_id = VerificaAuthorization(auth)?
   return utente_id
 
 flow LoginAdminDemoUnit unit -> Result<LoginResult>

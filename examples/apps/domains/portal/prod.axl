@@ -210,11 +210,26 @@ flow CreaRuoloPortal CreaRuoloInput -> Result<Ruolo>
 
 entity OAuthCallbackInput
   code: text required
-  state: text required
+  state: uuid required
+
+entity OAuthStato
+  id: uuid key
+
+capacity ArchivioOAuthStati
+  op save OAuthStato -> Result<OAuthStato>
+  op delete uuid -> Result<bool>
+
+skill MemoriaOAuthStati provides ArchivioOAuthStati
+  native rust axl::store::memory
+  effect db.write
 
 flow OAuthStartPortal unit -> Result<text>
   in oauth: OAuthClient = DemoOAuthProvider
-  call url = oauth.authorize_url("portal-oauth-state")?
+  in stati: ArchivioOAuthStati = MemoriaOAuthStati
+  make stato: OAuthStato
+    id = uuid.v4
+  call salvato = stati.save(stato)?
+  call url = oauth.authorize_url(salvato.id)?
   return url
 
 flow OAuthCallbackPortal OAuthCallbackInput -> Result<LoginResult>
@@ -222,7 +237,14 @@ flow OAuthCallbackPortal OAuthCallbackInput -> Result<LoginResult>
   in utenti: ArchivioUtenti = SqliteUtenti
   in sessioni: ArchivioSessioni = SqliteSessioni
   in issuer: JwtIssuer = AuthDemoJwtIssuer
-  call token = oauth.exchange(input.code)?
+  in stati: ArchivioOAuthStati = MemoriaOAuthStati
+  // A state is valid once, and only if this portal issued it.
+  call stato_emesso = stati.delete(input.state)?
+  require stato_emesso else "oauth_stato_non_valido"
+  make scambio: OAuthExchange
+    code = input.code
+    state = input.state
+  call token = oauth.exchange(scambio)?
   make lookup: UtenteLookup
     field = "email"
     value = token.sub

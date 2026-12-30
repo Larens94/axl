@@ -2407,12 +2407,18 @@ fn parse_api(
         cursor += 1;
         let mut found_nested = false;
         let mut guards = Vec::new();
+        let mut public = false;
         while cursor < body.len() && body[cursor].indent > line.indent {
             let nested = &body[cursor];
             if let Some(value) = nested.text.strip_prefix("guard ") {
                 if let Some(guard) = parse_route_guard(value, nested, diagnostics) {
                     guards.push(guard);
                 }
+                cursor += 1;
+                continue;
+            }
+            if nested.text.trim() == "public" {
+                public = true;
                 cursor += 1;
                 continue;
             }
@@ -2425,7 +2431,7 @@ fn parse_api(
                         span(nested),
                     )
                     .expected(
-                        "bind field = source | guard session|guest|can Flow [\"perm\"] from cookie.name",
+                        "bind field = source | guard session|guest|can Flow [\"perm\"] from cookie.name | public",
                         &nested.text,
                     ),
                 );
@@ -2488,6 +2494,7 @@ fn parse_api(
             input_name,
             bindings,
             guards,
+            public,
             span: span(line),
         });
     }
@@ -2541,13 +2548,27 @@ fn parse_ui(
             continue;
         }
         if line.text.starts_with("drawer ") {
+            let declared = drawers.len();
             parse_ui_drawer(line, &mut drawers, diagnostics);
             cursor += 1;
+            let access = parse_nested_ui_access(body, &mut cursor, line, diagnostics);
+            if drawers.len() > declared
+                && let Some(surface) = drawers.last_mut()
+            {
+                (surface.guards, surface.public) = access;
+            }
             continue;
         }
         if line.text.starts_with("modal ") {
+            let declared = modals.len();
             parse_ui_modal(line, &mut modals, diagnostics);
             cursor += 1;
+            let access = parse_nested_ui_access(body, &mut cursor, line, diagnostics);
+            if modals.len() > declared
+                && let Some(surface) = modals.last_mut()
+            {
+                (surface.guards, surface.public) = access;
+            }
             continue;
         }
         if line.text.starts_with("slot ") {
@@ -2681,10 +2702,16 @@ fn parse_ui_page_block(
     let mut kanbans = Vec::new();
     let mut galleries = Vec::new();
     let mut views = Vec::new();
+    let mut guards = Vec::new();
+    let mut public = false;
     let mut cursor = start + 1;
     let mut found_nested = false;
     while cursor < body.len() && body[cursor].indent > line.indent {
         let binding_line = &body[cursor];
+        if parse_access_line(binding_line, &mut guards, &mut public, diagnostics) {
+            cursor += 1;
+            continue;
+        }
         if let Some(value) = binding_line.text.strip_prefix("kpi ") {
             if let Some(kpi) = parse_ui_kpi(value.trim(), span(binding_line), diagnostics) {
                 kpis.push(kpi);
@@ -2906,6 +2933,8 @@ fn parse_ui_page_block(
         kanbans,
         galleries,
         views,
+        guards,
+        public,
         span: span(line),
     });
     cursor
@@ -3016,6 +3045,8 @@ fn parse_ui_drawer(
         input_source,
         input_name,
         on,
+        guards: Vec::new(),
+        public: false,
         span: span(line),
     });
 }
@@ -3119,6 +3150,8 @@ fn parse_ui_modal(line: &SourceLine, modals: &mut Vec<UiModal>, diagnostics: &mu
         input_source,
         input_name,
         on,
+        guards: Vec::new(),
+        public: false,
         span: span(line),
     });
 }
@@ -3499,9 +3532,15 @@ fn parse_ui_form_block(
     let mut nav_hidden = false;
     let mut omit_fields = Vec::new();
     let mut selects = Vec::new();
+    let mut guards = Vec::new();
+    let mut public = false;
     let mut cursor = start + 1;
     while cursor < body.len() && body[cursor].indent > line.indent {
         let binding_line = &body[cursor];
+        if parse_access_line(binding_line, &mut guards, &mut public, diagnostics) {
+            cursor += 1;
+            continue;
+        }
         if let Some(value) = binding_line.text.strip_prefix("select ") {
             if let Some(select) =
                 parse_ui_form_select(value.trim(), span(binding_line), diagnostics)
@@ -3562,6 +3601,8 @@ fn parse_ui_form_block(
         form.nav_hidden = nav_hidden;
         form.omit_fields = omit_fields;
         form.selects = selects;
+        form.guards = guards;
+        form.public = public;
         forms.push(form);
     }
     cursor
@@ -3744,6 +3785,8 @@ fn parse_ui_form_line(line: &SourceLine, diagnostics: &mut Vec<Diagnostic>) -> O
         nav_hidden: false,
         omit_fields: Vec::new(),
         selects: Vec::new(),
+        guards: Vec::new(),
+        public: false,
         span: span(line),
     })
 }
@@ -3872,6 +3915,54 @@ fn parse_ui_action(
         clear_cookie,
         span: span(line),
     });
+}
+
+/// Consume `guard ...` or `public` nested under a UI surface.
+fn parse_access_line(
+    line: &SourceLine,
+    guards: &mut Vec<ApiRouteGuard>,
+    public: &mut bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> bool {
+    if line.text.trim() == "public" {
+        *public = true;
+        return true;
+    }
+    let Some(value) = line.text.strip_prefix("guard ") else {
+        return false;
+    };
+    guards.extend(parse_route_guard(value, line, diagnostics));
+    true
+}
+
+/// Drawers and modals only accept access rules as nested lines.
+fn parse_nested_ui_access(
+    body: &[SourceLine],
+    cursor: &mut usize,
+    parent: &SourceLine,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> (Vec<ApiRouteGuard>, bool) {
+    let mut guards = Vec::new();
+    let mut public = false;
+    while *cursor < body.len() && body[*cursor].indent > parent.indent {
+        let line = &body[*cursor];
+        if !parse_access_line(line, &mut guards, &mut public, diagnostics) {
+            diagnostics.push(
+                Diagnostic::error(
+                    "AXL-P926",
+                    "parse",
+                    "unknown nested UI access declaration",
+                    span(line),
+                )
+                .expected(
+                    "guard session|guest|can Flow [\"perm\"] from cookie.name | public",
+                    &line.text,
+                ),
+            );
+        }
+        *cursor += 1;
+    }
+    (guards, public)
 }
 
 fn parse_route_guard(

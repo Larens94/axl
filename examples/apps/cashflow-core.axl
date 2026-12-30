@@ -611,37 +611,66 @@ flow PreviewWithClientSession ClientSessionRequest -> Result<Movement>
 
 api CashflowApi
   post /movements Movement -> Result<Movement> = ValidateAndStoreMovement
+    public
   post /movement-by-id uuid -> Result<Movement> = FindMovement
+    public
   post /balance MovementBatch -> money = CalculateLedgerBalance
+    public
   post /income-amounts MovementBatch -> List<money> = IncomeAmounts
+    public
   post /movements/sorted MovementBatch -> List<Movement> = SortMovementsNewest
+    public
   post /movements/grouped MovementBatch -> Map<text,List<Movement>> = GroupMovementsByCategory
+    public
   get /categories unit -> List<text> = DefaultCategories
+    public
   post /movement-views MovementBatch -> List<MovementView> = BuildMovementViewsParallel
+    public
   post /movement-by-id/resilient uuid -> Result<Movement> = FindMovementResilient
+    public
   post /movement-first MovementLookupBatch -> Result<Movement> = FindFirstMovement
+    public
   post /movements/durable Movement -> Result<Movement> = SaveDurableMovement
+    public
   post /movement-by-id/durable uuid -> Result<Movement> = FindDurableMovement
+    public
   post /movements/query MovementQuery -> Result<MovementPage> = QueryDurableMovements
+    public
   post /cache/balance CacheEntry -> Result<text> = CacheBalanceSnapshot
+    public
   post /cache/balance/get text -> Result<text> = LoadCachedBalance
+    public
   post /cache/balance/invalidate text -> Result<bool> = InvalidateCachedBalance
+    public
   post /observability/log text -> Result<unit> = WriteObservabilityLog
+    public
   post /observability/logs unit -> Result<List<text>> = ListObservabilityLogs
+    public
   post /observability/metrics/increment text -> Result<int> = IncrementObservabilityMetric
+    public
   post /observability/metrics/get text -> Result<int> = GetObservabilityMetric
+    public
   post /observability/trace text -> Result<text> = StartObservabilitySpan
+    public
   post /observability/trace/finish text -> Result<unit> = FinishObservabilitySpan
+    public
   post /observability/spans unit -> Result<List<text>> = ListObservabilitySpans
+    public
   get /movements/{id} uuid -> Result<Movement> = FindDurableMovement from path.id
+    public
   get /movements/find uuid -> Result<Movement> = FindDurableMovement from query.id
+    public
   get /me text -> text = EchoText from header.x-user
+    public
   get /session text -> text = EchoText from cookie.sid
+    public
   post /accounts/{account}/movement-preview MovementPreviewRequest -> Result<Movement> = PreviewMovement
+    public
     bind account = path.account
     bind movement = body
     bind dry_run = query.dry_run
   post /client-preview ClientSessionRequest -> Result<Movement> = PreviewWithClientSession
+    public
     bind user = header.x-user
     bind sid = cookie.sid
     bind movement = body
@@ -657,16 +686,20 @@ api JwtSecuredCashflowApi
 api GuardedCashflowApi
   middleware request: HttpMiddleware = CashflowClientGate
   post /guarded/balance MovementBatch -> money = CalculateLedgerBalance
+    public
 
 api AnnotatedCashflowApi
   middleware response: HttpResponseMiddleware = CashflowResponseHeaders
   post /annotated/balance MovementBatch -> money = CalculateLedgerBalance
+    public
 
 api LimitedCashflowApi
   middleware request: RateLimit = MemoryRateLimit
   post /limited/balance MovementBatch -> money = CalculateLedgerBalance
+    public
 
 api CorsCashflowApi
   middleware request: HttpMiddleware = CashflowCorsOrigin
   middleware response: HttpResponseMiddleware = CashflowCorsHeaders
   post /cors/balance MovementBatch -> money = CalculateLedgerBalance
+    public

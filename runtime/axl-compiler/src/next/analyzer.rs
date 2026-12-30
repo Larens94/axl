@@ -4,6 +4,7 @@ use super::ast::*;
 use super::diagnostic::{Diagnostic, FixSafety, Repair, SourceSpan};
 use super::expression::{self, BinaryOp, Expr, UnaryOp};
 use super::ir::{GraphContract, GraphEdge, GraphGrant, GraphIr, GraphNode};
+use super::native;
 
 pub fn analyze(program: &Program) -> Result<GraphIr, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
@@ -181,6 +182,80 @@ fn check_capacity(
     }
 }
 
+fn check_native_symbol(
+    skill: &Skill,
+    declarations: &BTreeMap<&str, &Declaration>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let Some(native) = skill.native.as_ref().filter(|value| value.target == "rust") else {
+        return;
+    };
+    if native::is_unknown_symbol(&native.symbol) {
+        diagnostics.push(with_suggestion(
+            Diagnostic::error(
+                "AXL-I302",
+                "interop",
+                format!("the runtime has no native '{}'", native.symbol),
+                native.span.clone(),
+            )
+            .expected("built-in axl:: symbol", &native.symbol),
+            &native.symbol,
+            native::RUST_SYMBOLS.iter().copied(),
+        ));
+        return;
+    }
+    let Some(Declaration::Capacity(capacity)) = declarations.get(skill.provides.as_str()) else {
+        return;
+    };
+    let missing = capacity
+        .operations
+        .iter()
+        .filter_map(|operation| native::required_effect(&native.symbol, &operation.name))
+        .filter(|effect| !skill.effects.iter().any(|declared| declared == effect))
+        .collect::<BTreeSet<_>>();
+    for effect in missing {
+        diagnostics.push(
+            Diagnostic::error(
+                "AXL-E003",
+                "effects",
+                format!(
+                    "skill '{}' performs '{effect}' without declaring it",
+                    skill.name
+                ),
+                skill.span.clone(),
+            )
+            .expected(format!("effect {effect}"), skill.effects.join(", "))
+            .hint(format!(
+                "declare 'effect {effect}', or provide a capacity without that operation"
+            )),
+        );
+    }
+}
+
+fn with_suggestion<'a>(
+    diagnostic: Diagnostic,
+    name: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> Diagnostic {
+    match native::closest(name, candidates) {
+        Some(candidate) => diagnostic.repair(
+            FixSafety::Likely,
+            Repair {
+                kind: "replace".into(),
+                target: name.into(),
+                replacement: Some(candidate.into()),
+                candidates: Vec::new(),
+            },
+        ),
+        None => diagnostic,
+    }
+}
+
+const BUILTIN_TYPES: [&str; 11] = [
+    "unit", "bool", "int", "float", "money", "text", "email", "uuid", "datetime", "duration",
+    "Result",
+];
+
 fn check_skill(
     skill: &Skill,
     declarations: &BTreeMap<&str, &Declaration>,
@@ -260,6 +335,7 @@ fn check_skill(
             );
         }
     }
+    check_native_symbol(skill, declarations, diagnostics);
     check_grants(&skill.effects, "effect", &skill.span, diagnostics);
     check_grants(&skill.capabilities, "capability", &skill.span, diagnostics);
     if let Some(native) = &skill.native
@@ -1475,7 +1551,7 @@ fn check_flow(
                     ));
                 }
                 let Some(Declaration::Flow(target)) = declarations.get(target_name.as_str()) else {
-                    diagnostics.push(
+                    diagnostics.push(with_suggestion(
                         Diagnostic::error(
                             "AXL-X851",
                             "execution",
@@ -1483,7 +1559,11 @@ fn check_flow(
                             span.clone(),
                         )
                         .expected("declared flow", target_name),
-                    );
+                        target_name,
+                        declarations.iter().filter_map(|(name, declaration)| {
+                            matches!(declaration, Declaration::Flow(_)).then_some(*name)
+                        }),
+                    ));
                     continue;
                 };
                 if target.name == flow.name {
@@ -2822,16 +2902,66 @@ fn check_api(
                 .expected("declared flow", &route.flow),
             ),
         }
-        check_route_guards(route, declarations, diagnostics);
+        check_route_guards(&route.guards, declarations, diagnostics);
+        check_access(
+            &format!("route '{} {}'", route.method, route.path),
+            &route.guards,
+            route.public,
+            api.auth.is_some(),
+            &route.span,
+            diagnostics,
+        );
     }
 }
 
+/// Every reachable surface states who may use it. `covered` marks surfaces
+/// already protected by API `auth` or by a session value bound into the flow.
+fn check_access(
+    surface: &str,
+    guards: &[ApiRouteGuard],
+    public: bool,
+    covered: bool,
+    span: &SourceSpan,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if public && !guards.is_empty() {
+        diagnostics.push(
+            Diagnostic::error(
+                "AXL-H931",
+                "access",
+                format!("{surface} is both public and guarded"),
+                span.clone(),
+            )
+            .expected("public | guard", "public and guard"),
+        );
+    }
+    if !public && !covered && guards.is_empty() {
+        diagnostics.push(
+            Diagnostic::error(
+                "AXL-H930",
+                "access",
+                format!("{surface} does not declare who can access it"),
+                span.clone(),
+            )
+            .expected(
+                "guard session|guest|can Flow from cookie.name | public",
+                "no access rule",
+            )
+            .hint("nest a 'guard' under it, or 'public' only if anonymous access is intended"),
+        );
+    }
+}
+
+fn is_session_bound(input_source: &str, bindings: &[HttpRequestBinding]) -> bool {
+    input_source == "cookie" || bindings.iter().any(|binding| binding.source == "cookie")
+}
+
 fn check_route_guards(
-    route: &ApiRoute,
+    guards: &[ApiRouteGuard],
     declarations: &BTreeMap<&str, &Declaration>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for guard in &route.guards {
+    for guard in guards {
         if !matches!(guard.kind.as_str(), "session" | "guest" | "can") {
             diagnostics.push(
                 Diagnostic::error(
@@ -3295,6 +3425,15 @@ fn check_ui(
         check_type(&page.input, &page.span, declarations, diagnostics);
         check_type(&page.output, &page.span, declarations, diagnostics);
         check_page_bindings(page, declarations, diagnostics);
+        check_route_guards(&page.guards, declarations, diagnostics);
+        check_access(
+            &format!("page '{}'", page.path),
+            &page.guards,
+            page.public,
+            is_session_bound(&page.input_source, &page.bindings),
+            &page.span,
+            diagnostics,
+        );
         check_page_kpis(page, declarations, diagnostics);
         check_page_charts(page, declarations, diagnostics);
         check_page_kanbans(page, declarations, diagnostics);
@@ -3410,6 +3549,17 @@ fn check_ui(
             ));
         }
         check_form_selects(form, declarations, diagnostics);
+        check_route_guards(&form.guards, declarations, diagnostics);
+        // A form without data-backed selects renders no application data; its
+        // submit route carries the access rule.
+        check_access(
+            &format!("form '{}'", form.path),
+            &form.guards,
+            form.public,
+            form.selects.is_empty(),
+            &form.span,
+            diagnostics,
+        );
     }
     let mut action_paths = BTreeSet::new();
     for action in &ui.actions {
@@ -3507,6 +3657,15 @@ fn check_ui(
         }
         check_type(&drawer.input, &drawer.span, declarations, diagnostics);
         check_type(&drawer.output, &drawer.span, declarations, diagnostics);
+        check_route_guards(&drawer.guards, declarations, diagnostics);
+        check_access(
+            &format!("drawer '{}'", drawer.path),
+            &drawer.guards,
+            drawer.public,
+            is_session_bound(&drawer.input_source, &[]),
+            &drawer.span,
+            diagnostics,
+        );
         match declarations.get(drawer.flow.as_str()) {
             Some(Declaration::Flow(flow)) => {
                 if flow.input != drawer.input || flow.output != drawer.output {
@@ -3585,6 +3744,15 @@ fn check_ui(
         }
         check_type(&modal.input, &modal.span, declarations, diagnostics);
         check_type(&modal.output, &modal.span, declarations, diagnostics);
+        check_route_guards(&modal.guards, declarations, diagnostics);
+        check_access(
+            &format!("modal '{}'", modal.path),
+            &modal.guards,
+            modal.public,
+            is_session_bound(&modal.input_source, &[]),
+            &modal.span,
+            diagnostics,
+        );
         match declarations.get(modal.flow.as_str()) {
             Some(Declaration::Flow(flow)) => {
                 if flow.input != modal.input || flow.output != modal.output {
@@ -4267,6 +4435,31 @@ fn http_binding_type(type_name: &str, declarations: &BTreeMap<&str, &Declaration
     ) || matches!(declarations.get(type_name), Some(Declaration::Enum(_)))
 }
 
+fn suggest_expression_name(
+    diagnostic: Diagnostic,
+    message: &str,
+    variables: &BTreeMap<String, String>,
+    declarations: &BTreeMap<&str, &Declaration>,
+) -> Diagnostic {
+    let mut quoted = message.split('\'').skip(1).step_by(2);
+    if message.starts_with("unknown flow value")
+        && let Some(name) = quoted.next()
+    {
+        return with_suggestion(diagnostic, name, variables.keys().map(String::as_str));
+    }
+    if message.contains("has no field")
+        && let (Some(entity), Some(field)) = (quoted.next(), quoted.next())
+        && let Some(Declaration::Entity(entity)) = declarations.get(entity)
+    {
+        return with_suggestion(
+            diagnostic,
+            field,
+            entity.fields.iter().map(|field| field.name.as_str()),
+        );
+    }
+    diagnostic
+}
+
 fn infer_source_expression(
     source: &str,
     span: &SourceSpan,
@@ -4278,11 +4471,12 @@ fn infer_source_expression(
         Ok(expression) => match infer_expression(&expression, variables, declarations) {
             Ok(type_name) => Some(type_name),
             Err(message) => {
-                diagnostics.push(Diagnostic::error(
-                    "AXL-X802",
-                    "execution",
-                    message,
-                    span.clone(),
+                let diagnostic = Diagnostic::error("AXL-X802", "execution", &message, span.clone());
+                diagnostics.push(suggest_expression_name(
+                    diagnostic,
+                    &message,
+                    variables,
+                    declarations,
                 ));
                 None
             }
@@ -5024,7 +5218,7 @@ fn check_type(
         if builtin_type(reference) || declarations.contains_key(reference) {
             continue;
         }
-        diagnostics.push(
+        diagnostics.push(with_suggestion(
             Diagnostic::error(
                 "AXL-T101",
                 "types",
@@ -5032,7 +5226,14 @@ fn check_type(
                 span.clone(),
             )
             .expected("built-in or declared type", reference),
-        );
+            reference,
+            BUILTIN_TYPES
+                .into_iter()
+                .chain(declarations.iter().filter_map(|(name, declaration)| {
+                    matches!(declaration, Declaration::Entity(_) | Declaration::Enum(_))
+                        .then_some(*name)
+                })),
+        ));
     }
 }
 
@@ -5785,6 +5986,9 @@ fn lower_api(api: &Api, graph: &mut GraphIr) {
             value.metadata.insert("input_name".into(), name.clone());
         }
         value.metadata.insert("order".into(), index.to_string());
+        if route.public {
+            value.metadata.insert("access".into(), "public".into());
+        }
         graph.nodes.push(value);
         graph.edges.push(edge(&api_id, &id, "owns", None));
         for (binding_index, binding) in route.bindings.iter().enumerate() {
@@ -5806,36 +6010,35 @@ fn lower_api(api: &Api, graph: &mut GraphIr) {
             graph.nodes.push(value);
             graph.edges.push(edge(&id, &binding_id, "owns", None));
         }
-        for (guard_index, guard) in route.guards.iter().enumerate() {
-            let guard_id = format!("{id}.route_guard.{guard_index}");
-            let mut value = node(&guard_id, "route_guard", &guard.kind);
-            value.metadata.insert("kind".into(), guard.kind.clone());
-            value.metadata.insert("flow".into(), guard.flow.clone());
-            if let Some(param) = &guard.param {
-                value.metadata.insert("param".into(), param.clone());
-            }
-            value.metadata.insert("source".into(), guard.source.clone());
-            if let Some(name) = &guard.name {
-                value.metadata.insert("name".into(), name.clone());
-            }
-            value
-                .metadata
-                .insert("order".into(), guard_index.to_string());
-            graph.nodes.push(value);
-            graph.edges.push(edge(&id, &guard_id, "owns", None));
-            graph.edges.push(edge(
-                &guard_id,
-                &format!("flow.{}", guard.flow),
-                "dispatch",
-                None,
-            ));
-        }
+        lower_guards(&id, &route.guards, graph);
         graph.edges.push(edge(
             &id,
             &format!("flow.{}", route.flow),
             "dispatch",
             Some(&format!("{}->{}", route.input, route.output)),
         ));
+    }
+}
+
+fn lower_guards(owner: &str, guards: &[ApiRouteGuard], graph: &mut GraphIr) {
+    for (index, guard) in guards.iter().enumerate() {
+        let id = format!("{owner}.route_guard.{index}");
+        let mut value = node(&id, "route_guard", &guard.kind);
+        value.metadata.insert("kind".into(), guard.kind.clone());
+        value.metadata.insert("flow".into(), guard.flow.clone());
+        if let Some(param) = &guard.param {
+            value.metadata.insert("param".into(), param.clone());
+        }
+        value.metadata.insert("source".into(), guard.source.clone());
+        if let Some(name) = &guard.name {
+            value.metadata.insert("name".into(), name.clone());
+        }
+        value.metadata.insert("order".into(), index.to_string());
+        graph.nodes.push(value);
+        graph.edges.push(edge(owner, &id, "owns", None));
+        graph
+            .edges
+            .push(edge(&id, &format!("flow.{}", guard.flow), "dispatch", None));
     }
 }
 
@@ -5865,8 +6068,12 @@ fn lower_ui(ui: &Ui, graph: &mut GraphIr) {
                 .insert("requires_session".into(), "true".into());
         }
         value.metadata.insert("order".into(), index.to_string());
+        if page.public {
+            value.metadata.insert("access".into(), "public".into());
+        }
         graph.nodes.push(value);
         graph.edges.push(edge(&ui_id, &id, "owns", None));
+        lower_guards(&id, &page.guards, graph);
         for (binding_index, binding) in page.bindings.iter().enumerate() {
             let binding_id = format!("{id}.request_binding.{binding_index}");
             let mut value = node(
@@ -6011,8 +6218,12 @@ fn lower_ui(ui: &Ui, graph: &mut GraphIr) {
                 .metadata
                 .insert("omit_fields".into(), form.omit_fields.join(","));
         }
+        if form.public {
+            value.metadata.insert("access".into(), "public".into());
+        }
         graph.nodes.push(value);
         graph.edges.push(edge(&ui_id, &id, "owns", None));
+        lower_guards(&id, &form.guards, graph);
         for (select_index, select) in form.selects.iter().enumerate() {
             let select_id = format!("{id}.ui_select.{select_index}");
             let mut select_node = node(&select_id, "ui_select", &select.field);
@@ -6081,8 +6292,12 @@ fn lower_ui(ui: &Ui, graph: &mut GraphIr) {
             value.metadata.insert("on".into(), on.clone());
         }
         value.metadata.insert("order".into(), index.to_string());
+        if drawer.public {
+            value.metadata.insert("access".into(), "public".into());
+        }
         graph.nodes.push(value);
         graph.edges.push(edge(&ui_id, &id, "owns", None));
+        lower_guards(&id, &drawer.guards, graph);
         graph.edges.push(edge(
             &id,
             &format!("flow.{}", drawer.flow),
@@ -6106,8 +6321,12 @@ fn lower_ui(ui: &Ui, graph: &mut GraphIr) {
             value.metadata.insert("on".into(), on.clone());
         }
         value.metadata.insert("order".into(), index.to_string());
+        if modal.public {
+            value.metadata.insert("access".into(), "public".into());
+        }
         graph.nodes.push(value);
         graph.edges.push(edge(&ui_id, &id, "owns", None));
+        lower_guards(&id, &modal.guards, graph);
         graph.edges.push(edge(
             &id,
             &format!("flow.{}", modal.flow),

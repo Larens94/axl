@@ -22,7 +22,9 @@ flow ListaClienti unit -> text
 
 api ClienteApi
   post /clienti Cliente -> Result<Cliente> = CreaCliente
+    public
 
 ui ClienteScreen
   page /clienti unit -> text = ListaClienti
+    public
   form /clienti/new Cliente -> Result<Cliente> = CreaCliente submit /clienti redirect /clienti

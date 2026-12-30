@@ -4,6 +4,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use argon2::Argon2;
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
 use mysql::prelude::Queryable;
@@ -625,7 +627,7 @@ fn evaluate_flow_inner(
                     capacity: capacity_name,
                     implementation,
                     operation: operation_name,
-                    config: provider_config(graph, &provider.id)?,
+                    config: operation_config(graph, &provider.id, operation_name, operation_input)?,
                     input: argument,
                 });
                 let propagate = metadata(statement, "propagate")? == "true";
@@ -729,7 +731,12 @@ fn evaluate_flow_inner(
                         capacity: capacity_name.into(),
                         implementation: implementation.into(),
                         operation: operation_name.into(),
-                        config: provider_config(graph, &provider.id)?,
+                        config: operation_config(
+                            graph,
+                            &provider.id,
+                            operation_name,
+                            operation_input,
+                        )?,
                         input: argument,
                     },
                     retry,
@@ -1310,6 +1317,7 @@ fn memory_store_call(stores: &mut MemoryStoreMap, call: ProviderCall<'_>) -> Res
     match call.operation {
         "save" => {
             let id = record_id(&call.input)?;
+            check_unique(&call, store.values())?;
             store.insert(id, call.input.clone());
             Ok(call.input)
         }
@@ -1335,6 +1343,23 @@ fn sqlite_store_call(connection: &Connection, call: ProviderCall<'_>) -> Result<
     match call.operation {
         "save" => {
             let id = record_id(&call.input)?;
+            for (field, value) in unique_values(&call) {
+                sql_safe_query_field(&field)?;
+                let taken = connection
+                    .query_row(
+                        &format!(
+                            "SELECT EXISTS(SELECT 1 FROM axl_records WHERE provider = ?1 \
+                             AND record_id <> ?2 AND {} = ?3)",
+                            sqlite_json_text_expr(&field)
+                        ),
+                        params![call.provider, id, json_scalar_to_string(&value)],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .map_err(|error| error.to_string())?;
+                if taken {
+                    return Err(format!("unique_violation:{field}"));
+                }
+            }
             let payload = serde_json::to_string(&call.input).map_err(|error| error.to_string())?;
             connection
                 .execute(
@@ -1408,6 +1433,23 @@ fn postgres_store_call(client: &mut Client, call: ProviderCall<'_>) -> Result<Va
     match call.operation {
         "save" => {
             let id = record_id(&call.input)?;
+            for (field, value) in unique_values(&call) {
+                sql_safe_query_field(&field)?;
+                let taken: bool = client
+                    .query_one(
+                        &format!(
+                            "SELECT EXISTS(SELECT 1 FROM axl_records WHERE provider = $1 \
+                             AND record_id <> $2 AND {} = $3)",
+                            postgres_json_text_expr(&field)
+                        ),
+                        &[&call.provider, &id, &json_scalar_to_string(&value)],
+                    )
+                    .map_err(|error| error.to_string())?
+                    .get(0);
+                if taken {
+                    return Err(format!("unique_violation:{field}"));
+                }
+            }
             let payload = serde_json::to_string(&call.input).map_err(|error| error.to_string())?;
             client
                 .execute(
@@ -1498,6 +1540,12 @@ fn mysql_store_call(conn: &mut Conn, call: ProviderCall<'_>) -> Result<Value, St
     match call.operation {
         "save" => {
             let id = record_id(&call.input)?;
+            if !unique_values(&call).is_empty() {
+                check_unique(
+                    &call,
+                    mysql_load_record_payloads(conn, call.provider)?.iter(),
+                )?;
+            }
             let payload = serde_json::to_string(&call.input).map_err(|error| error.to_string())?;
             conn.exec_drop(
                 "INSERT INTO axl_records (provider, record_id, payload) \
@@ -1666,6 +1714,13 @@ fn document_store_call(
     let result = match call.operation {
         "save" => {
             let id = record_id(&call.input)?;
+            check_unique(
+                &call,
+                stores
+                    .get(call.provider)
+                    .into_iter()
+                    .flat_map(|store| store.values()),
+            )?;
             stores
                 .entry(call.provider.to_string())
                 .or_default()
@@ -2575,7 +2630,8 @@ fn postgres_migrate_call(client: &mut Client, call: ProviderCall<'_>) -> Result<
                     &[&call.provider],
                 )
                 .map_err(|error| error.to_string())?;
-            let next_seq: i64 = row.get(0);
+            // `seq` is a PostgreSQL INTEGER.
+            let next_seq: i32 = row.get(0);
             client
                 .execute(
                     "INSERT INTO axl_schema_history (provider, version, seq) VALUES ($1, $2, $3)",
@@ -2784,19 +2840,36 @@ fn sha256_hex(input: &str) -> String {
     format!("{:x}", Sha256::digest(input.as_bytes()))
 }
 
+/// Argon2id keyed with the configured pepper; each hash carries its own salt.
+fn password_hasher(pepper: &str) -> Result<Argon2<'_>, String> {
+    Argon2::new_with_secret(
+        pepper.as_bytes(),
+        argon2::Algorithm::Argon2id,
+        argon2::Version::V0x13,
+        argon2::Params::default(),
+    )
+    .map_err(|error| format!("password hasher: {error}"))
+}
+
 fn password_auth_call(call: ProviderCall<'_>) -> Result<Value, String> {
     let pepper = call
         .config
         .get("pepper")
         .and_then(Value::as_str)
-        .unwrap_or("axl-demo-pepper");
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "password_pepper_not_configured".to_string())?;
     match call.operation {
         "hash" => {
             let password = call
                 .input
                 .as_str()
                 .ok_or_else(|| "password hash requires a text password".to_string())?;
-            Ok(Value::String(sha256_hex(&format!("{pepper}:{password}"))))
+            let salt = SaltString::encode_b64(uuid::Uuid::new_v4().as_bytes())
+                .map_err(|error| format!("password salt: {error}"))?;
+            password_hasher(pepper)?
+                .hash_password(password.as_bytes(), &salt)
+                .map(|hash| Value::String(hash.to_string()))
+                .map_err(|error| format!("password hash: {error}"))
         }
         "verify" => {
             let object = call
@@ -2811,10 +2884,17 @@ fn password_auth_call(call: ProviderCall<'_>) -> Result<Value, String> {
                 .get("hash")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "password verify requires hash".to_string())?;
-            Ok(Value::Bool(constant_time_eq(
-                hash.as_bytes(),
-                sha256_hex(&format!("{pepper}:{password}")).as_bytes(),
-            )))
+            let verified = match PasswordHash::new(hash) {
+                Ok(parsed) => password_hasher(pepper)?
+                    .verify_password(password.as_bytes(), &parsed)
+                    .is_ok(),
+                // Unsalted SHA-256 written by earlier versions still logs in.
+                Err(_) => constant_time_eq(
+                    hash.as_bytes(),
+                    sha256_hex(&format!("{pepper}:{password}")).as_bytes(),
+                ),
+            };
+            Ok(Value::Bool(verified))
         }
         operation => Err(format!(
             "password auth does not implement operation '{operation}'"
@@ -2945,21 +3025,29 @@ fn oauth_auth_call(call: ProviderCall<'_>) -> Result<Value, String> {
             Ok(Value::String(url))
         }
         "exchange" => {
-            let code = call
-                .input
-                .as_str()
-                .ok_or_else(|| "oauth exchange requires authorization code text".to_string())?;
+            let field = |name: &str| {
+                call.input
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| format!("oauth exchange requires {name}"))
+            };
+            let code = field("code")?;
+            let state = field("state")?;
             let client_id = oauth_config_text(&call.config, "client_id")?;
             let client_secret = oauth_config_text(&call.config, "client_secret")?;
             let _token_url = oauth_config_text(&call.config, "token_url")?;
-            let Some(suffix) = code.strip_prefix("axl-demo-") else {
-                return Err("oauth_invalid_code".to_string());
-            };
-            if suffix.len() != 16 || !suffix.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            // Offline stand-in for the provider: only the holder of the client
+            // secret can mint the code that belongs to this state.
+            let expected = format!(
+                "axl-demo-{}",
+                &sha256_hex(&format!("{client_secret}:{state}"))[..16]
+            );
+            if !constant_time_eq(code.as_bytes(), expected.as_bytes()) {
                 return Err("oauth_invalid_code".to_string());
             }
             let access_token = sha256_hex(&format!("{client_id}:{code}:{client_secret}"));
-            let sub = "admin@example.com".to_string();
+            let sub = oauth_config_text(&call.config, "subject")?;
             let token = json!({
                 "access_token": access_token,
                 "token_type": "Bearer",
@@ -3054,10 +3142,7 @@ fn verify_hs256_jwt(token: &str, secret: &str, expected_issuer: &str) -> bool {
     let Some(iss) = claims.get("iss").and_then(Value::as_str) else {
         return false;
     };
-    if iss != expected_issuer {
-        return false;
-    }
-    true
+    iss == expected_issuer
 }
 
 fn hmac_sha256_b64(secret: &[u8], message: &[u8]) -> Result<String, String> {
@@ -3961,9 +4046,13 @@ fn initialize_sqlite(connection: &Connection) -> Result<(), String> {
 }
 
 fn initialize_postgres(client: &mut Client) -> Result<(), String> {
+    // `IF NOT EXISTS` is not safe under concurrency: two processes opening an
+    // empty database would collide. The batch is one implicit transaction, so
+    // the lock covers it and is released at its end.
     client
         .batch_execute(
-            "CREATE TABLE IF NOT EXISTS axl_records (\
+            "SELECT pg_advisory_xact_lock(4702111234474983745);\
+             CREATE TABLE IF NOT EXISTS axl_records (\
              provider TEXT NOT NULL, \
              record_id TEXT NOT NULL, \
              payload TEXT NOT NULL, \
@@ -4071,7 +4160,14 @@ fn validate_value(
         "bool" if value.is_boolean() => return Ok(()),
         "int" if value.as_i64().is_some() => return Ok(()),
         "float" | "money" if value.is_number() => return Ok(()),
-        "text" | "string" | "email" | "uuid" | "datetime" | "duration" if value.is_string() => {
+        "email" if value.is_string() => {
+            return value
+                .as_str()
+                .is_some_and(is_email)
+                .then_some(())
+                .ok_or_else(|| RuntimeError(format!("{path} must be a valid email")));
+        }
+        "text" | "string" | "uuid" | "datetime" | "duration" if value.is_string() => {
             return Ok(());
         }
         _ => {}
@@ -4258,6 +4354,136 @@ pub(crate) fn provider_config(
             Ok((config.name.clone(), value))
         })
         .collect()
+}
+
+/// Reserved config key carrying the `unique` fields of the saved entity.
+/// AXL config names cannot contain `$`, so user config never collides with it.
+pub const UNIQUE_FIELDS_CONFIG: &str = "$unique";
+
+fn operation_config(
+    graph: &GraphIr,
+    provider: &str,
+    operation: &str,
+    input_type: &str,
+) -> Result<BTreeMap<String, Value>, RuntimeError> {
+    let mut config = provider_config(graph, provider)?;
+    if operation == "save" {
+        let fields = qualified_fields(graph, input_type, "unique");
+        if !fields.is_empty() {
+            config.insert(UNIQUE_FIELDS_CONFIG.into(), json!(fields));
+        }
+    }
+    Ok(config)
+}
+
+fn qualified_fields(graph: &GraphIr, entity: &str, qualifier: &str) -> Vec<String> {
+    graph
+        .nodes
+        .iter()
+        .find(|node| node.kind == "entity" && node.name == entity)
+        .map(|entity| {
+            children(graph, &entity.id, "field")
+                .into_iter()
+                .filter(|field| has_qualifier(field, qualifier))
+                .map(|field| field.name.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn has_qualifier(field: &GraphNode, qualifier: &str) -> bool {
+    field
+        .metadata
+        .get("qualifiers")
+        .is_some_and(|value| value.split(',').any(|value| value == qualifier))
+}
+
+/// Remove `private` entity fields from a value leaving the application.
+pub(crate) fn redact_private(graph: &GraphIr, type_name: &str, value: &mut Value) {
+    let type_name = type_name.trim();
+    if let Some(inner) = generic(type_name, "Result") {
+        if let Some(ok) = value.get_mut("ok") {
+            redact_private(graph, inner, ok);
+        }
+        return;
+    }
+    if let Some(inner) = generic(type_name, "Option") {
+        return redact_private(graph, inner, value);
+    }
+    if let Some(inner) = generic(type_name, "List").or_else(|| generic(type_name, "Set")) {
+        for item in value.as_array_mut().into_iter().flatten() {
+            redact_private(graph, inner, item);
+        }
+        return;
+    }
+    if let Some((_, inner)) = generic_pair(type_name, "Map") {
+        for item in value.as_object_mut().into_iter().flat_map(Map::values_mut) {
+            redact_private(graph, inner, item);
+        }
+        return;
+    }
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    let Some(entity) = graph
+        .nodes
+        .iter()
+        .find(|node| node.kind == "entity" && node.name == type_name)
+    else {
+        return;
+    };
+    for field in children(graph, &entity.id, "field") {
+        if has_qualifier(field, "private") {
+            object.remove(&field.name);
+        } else if let (Some(value), Some(field_type)) =
+            (object.get_mut(&field.name), field.type_name.as_deref())
+        {
+            redact_private(graph, field_type, value);
+        }
+    }
+}
+
+/// `unique` values of the record being saved, as `(field, value)` pairs.
+fn unique_values(call: &ProviderCall<'_>) -> Vec<(String, Value)> {
+    call.config
+        .get(UNIQUE_FIELDS_CONFIG)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|field| {
+            let value = call.input.get(field).filter(|value| !value.is_null())?;
+            Some((field.to_string(), value.clone()))
+        })
+        .collect()
+}
+
+/// `records` are the entries already stored for the same provider.
+fn check_unique<'a>(
+    call: &ProviderCall<'_>,
+    records: impl Iterator<Item = &'a Value> + Clone,
+) -> Result<(), String> {
+    let id = record_id(&call.input)?;
+    for (field, value) in unique_values(call) {
+        let taken = records.clone().any(|record| {
+            record.get(&field) == Some(&value) && record_id(record).is_ok_and(|other| other != id)
+        });
+        if taken {
+            return Err(format!("unique_violation:{field}"));
+        }
+    }
+    Ok(())
+}
+
+fn is_email(value: &str) -> bool {
+    let Some((local, domain)) = value.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !value.chars().any(char::is_whitespace)
+        && !domain.contains('@')
+        && domain.split('.').count() >= 2
+        && domain.split('.').all(|label| !label.is_empty())
 }
 
 struct OwnedProviderCall {
@@ -5025,31 +5251,35 @@ flow TraceOnce unit -> Result<List<text>>
     }
 
     #[test]
-    fn password_hash_and_verify_round_trip() {
+    fn password_hash_is_salted_and_verifies() {
         let mut runtime = BuiltinRuntime::new().unwrap();
-        let mut config = BTreeMap::new();
-        config.insert("pepper".into(), Value::String("test-pepper".into()));
-        let hash = runtime
-            .invoke(ProviderCall {
-                provider: "DemoPassword",
-                capacity: "PasswordHasher",
-                implementation: "rust::axl::auth::password",
-                operation: "hash",
-                config: config.clone(),
-                input: Value::String("secret".into()),
-            })
-            .unwrap();
-        let verified = runtime
-            .invoke(ProviderCall {
-                provider: "DemoPassword",
-                capacity: "PasswordHasher",
-                implementation: "rust::axl::auth::password",
-                operation: "verify",
-                config,
-                input: json!({"password": "secret", "hash": hash}),
-            })
-            .unwrap();
-        assert_eq!(verified, Value::Bool(true));
+        let mut invoke = |operation: &str, input: Value| {
+            runtime
+                .invoke(ProviderCall {
+                    provider: "DemoPassword",
+                    capacity: "PasswordHasher",
+                    implementation: "rust::axl::auth::password",
+                    operation,
+                    config: BTreeMap::from([("pepper".to_string(), json!("test-pepper"))]),
+                    input,
+                })
+                .unwrap()
+        };
+        let first = invoke("hash", json!("secret"));
+        let second = invoke("hash", json!("secret"));
+        assert_ne!(first, second);
+        assert!(first.as_str().unwrap().starts_with("$argon2id$"));
+        let legacy = json!(sha256_hex("test-pepper:secret"));
+        for hash in [&first, &second, &legacy] {
+            assert_eq!(
+                invoke("verify", json!({"password": "secret", "hash": hash})),
+                json!(true)
+            );
+            assert_eq!(
+                invoke("verify", json!({"password": "wrong", "hash": hash})),
+                json!(false)
+            );
+        }
     }
 
     #[test]
@@ -5115,6 +5345,7 @@ flow TraceOnce unit -> Result<List<text>>
             "token_url".into(),
             Value::String("https://example.invalid/oauth/token".into()),
         );
+        config.insert("subject".into(), Value::String("demo@example.com".into()));
         config.insert(
             "redirect_uri".into(),
             Value::String("https://portal.example.invalid/oauth/callback".into()),
@@ -5142,7 +5373,24 @@ flow TraceOnce unit -> Result<List<text>>
         assert!(url.contains("redirect_uri="));
 
         let code = oauth_demo_code("demo-state", "demo");
-        let token = invoke(&mut runtime, "exchange", Value::String(code)).unwrap();
+        for (code, state) in [
+            ("axl-demo-0000000000000000", "demo-state"),
+            (code.as_str(), "other-state"),
+        ] {
+            let forged = invoke(
+                &mut runtime,
+                "exchange",
+                json!({"code": code, "state": state}),
+            );
+            assert_eq!(forged, Err("oauth_invalid_code".into()));
+        }
+        let token = invoke(
+            &mut runtime,
+            "exchange",
+            json!({"code": code, "state": "demo-state"}),
+        )
+        .unwrap();
+        assert_eq!(token.get("sub"), Some(&json!("demo@example.com")));
         assert_eq!(
             token.get("token_type"),
             Some(&Value::String("Bearer".into()))

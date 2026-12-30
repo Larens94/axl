@@ -27,9 +27,11 @@ ui DashboardUi
   slot state.error = DefaultErrorState
   slot state.loading = DefaultLoadingState
   page / unit -> Result<HomePage> = PaginaHome
+    public
     kpi totale_utenti "Utenti registrati" "Totale nel sistema"
     kpi ordini_aperti "Ordini aperti" "In lavorazione"
   page /clienti unit -> text = ListaClienti
+    public
 
 flow ListaClienti unit -> text
   return "clienti"

@@ -58,7 +58,7 @@
     },
     "route": {
       "type": "object",
-      "required": ["method", "path", "input", "output", "flow", "input_source", "input_name", "bindings"],
+      "required": ["method", "path", "input", "output", "flow", "input_source", "input_name", "bindings", "access", "guards"],
       "additionalProperties": false,
       "properties": {
         "method": { "enum": ["get", "post", "put", "patch", "delete"] },
@@ -78,6 +78,22 @@
             "properties": {
               "target": { "type": ["string", "null"] },
               "source": { "enum": ["body", "path", "query", "header", "cookie"] },
+              "name": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "access": { "enum": ["public", null] },
+        "guards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "flow", "param", "source", "name"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "enum": ["session", "guest", "can"] },
+              "flow": { "type": "string", "minLength": 1 },
+              "param": { "type": ["string", "null"] },
+              "source": { "enum": ["cookie", "header", "query", "path"] },
               "name": { "type": ["string", "null"] }
             }
           }

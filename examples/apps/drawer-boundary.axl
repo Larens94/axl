@@ -34,4 +34,6 @@ flow DettaglioCliente uuid -> Result<Cliente>
 
 ui ClienteDrawerUi
   page /clienti unit -> Result<ClientePage> = ListaClienti
+    public
   drawer /clienti/{id} uuid -> Result<Cliente> = DettaglioCliente from path.id on /clienti
+    public

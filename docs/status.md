@@ -9,7 +9,9 @@ This table is the short source of truth for the current experiment.
 | Blocks | open protocol, typed instances/overrides, foundation contracts (incl. transactions and migrations), relative file imports | cross-package overlays, package registry and lockfile |
 | Contracts | `requires`, `ensures`, `invariant` stored in IR | expression type checking and execution |
 | Safety | diagnostics (`axl-check/1` JSON envelope, file paths, repair candidates, safety levels) | automatic application of risky repairs |
-| Policies | effects and capabilities validated and stored | runtime budgets and enforcement |
+| Access | every route, page, drawer, modal and data-backed form declares `guard`, `public` or API `auth` (`AXL-H930`/`H931`), enforced over HTTP and HTML | proof that a cookie-bound page flow really checks its session |
+| Field rules | `unique` in all store families, `private` removed from HTTP and HTML output, `email` format | `readonly`, `index`; atomic `unique` across processes |
+| Policies | effects and capabilities validated and stored; native store effects must match operations (`AXL-E003`), unknown `axl::*` symbols rejected (`AXL-I302`) | runtime budgets, capability enforcement, effects of non-store natives |
 | Agents | belief/goal/plan graph model | planning and execution runtime |
 | Runtime | records, transforms, `parallel`, `race`, retry/timeout, flow/capacity calls, typed `emit`/subscriptions, jobs (`enqueue`/`tick`), `Result` propagation, forkable configured provider ABI and HTTP | state; Gate 4 timeline polish |
 | Storage | generic memory, SQLite, PostgreSQL and MySQL (store + tx + migrate + **SQL pushdown query**) and document/JSON-file providers (store + tx + migrate); typed durable paths; capacity-backed transactions; capacity-backed migrations; typed store `query` | document pooling; health/timeout |
@@ -26,6 +28,11 @@ This table is the short source of truth for the current experiment.
   core and `examples/apps/import-demo.axl` (multi-file import) is compiled by
   `documented_examples.rs`.
 - `cargo clippy --workspace --all-targets -- -D warnings` is the lint gate.
+
+- `.github/workflows/ci.yml` runs format, Clippy, all tests (PostgreSQL included)
+  and the end-to-end scripts on every push and pull request.
+- `examples/apps/enforced-boundary.axl` with `examples/invalid/access-undeclared.axl`
+  and `examples/invalid/native-effects.axl` prove the enforced rules.
 
 The project remains an experiment. AXL flows call replaceable capacities; the
 same cashflow graph executes against memory and SQLite. A runtime test saves to

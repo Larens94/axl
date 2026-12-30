@@ -5,6 +5,7 @@ pub mod expression;
 pub mod formatter;
 pub mod http;
 pub mod ir;
+mod native;
 pub mod packed;
 pub mod parser;
 pub mod resolver;

@@ -506,6 +506,8 @@ pub struct ApiRoute {
     pub input_name: Option<String>,
     pub bindings: Vec<HttpRequestBinding>,
     pub guards: Vec<ApiRouteGuard>,
+    /// Explicit opt-out from access control (`public`).
+    pub public: bool,
     pub span: SourceSpan,
 }
 
@@ -598,6 +600,8 @@ pub struct UiPage {
     pub kanbans: Vec<UiKanban>,
     pub galleries: Vec<UiGallery>,
     pub views: Vec<UiView>,
+    pub guards: Vec<ApiRouteGuard>,
+    pub public: bool,
     pub span: SourceSpan,
 }
 
@@ -610,6 +614,8 @@ pub struct UiDrawer {
     pub input_source: String,
     pub input_name: Option<String>,
     pub on: Option<String>,
+    pub guards: Vec<ApiRouteGuard>,
+    pub public: bool,
     pub span: SourceSpan,
 }
 
@@ -622,6 +628,8 @@ pub struct UiModal {
     pub input_source: String,
     pub input_name: Option<String>,
     pub on: Option<String>,
+    pub guards: Vec<ApiRouteGuard>,
+    pub public: bool,
     pub span: SourceSpan,
 }
 
@@ -647,6 +655,8 @@ pub struct UiForm {
     pub nav_hidden: bool,
     pub omit_fields: Vec<String>,
     pub selects: Vec<UiFormSelect>,
+    pub guards: Vec<ApiRouteGuard>,
+    pub public: bool,
     pub span: SourceSpan,
 }
 

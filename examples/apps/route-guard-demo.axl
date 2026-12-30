@@ -47,6 +47,7 @@ flow SeedSessioneDemo unit -> Result<Sessione>
 
 api GuardDemoApi
   post /seed unit -> Result<Sessione> = SeedSessioneDemo
+    public
   post /echo text -> text = EchoText
     guard session RequireSession from cookie.sid
   post /secure text -> text = EchoText

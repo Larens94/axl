@@ -1,0 +1,70 @@
+// Declared rules are enforced: access, unique, private, email, effects.
+axl 4
+app EnforcedBoundary
+
+entity Account
+  id: uuid key
+  email: email required unique
+  password_hash: text required private
+
+entity AccountPage
+  items: List<Account> required
+  total: int required
+
+capacity AccountStore
+  op save Account -> Result<Account>
+  op find uuid -> Result<Account> idempotent
+  op list unit -> Result<List<Account>> idempotent
+
+skill MemoryAccounts provides AccountStore
+  native rust axl::store::memory
+  effect db.read
+  effect db.write
+
+skill SqliteAccounts provides AccountStore
+  native rust axl::store::sqlite
+  config path: text = ":memory:"
+  effect db.read
+  effect db.write
+
+flow SaveAccount Account -> Result<Account>
+  in store: AccountStore = MemoryAccounts
+  call saved = store.save(input)?
+  return saved
+
+flow SaveAccountSqlite Account -> Result<Account>
+  in store: AccountStore = SqliteAccounts
+  call saved = store.save(input)?
+  return saved
+
+flow FindAccount uuid -> Result<Account>
+  in store: AccountStore = MemoryAccounts
+  call found = store.find(input)?
+  return found
+
+flow ListAccounts unit -> Result<AccountPage>
+  in store: AccountStore = MemoryAccounts
+  call accounts = store.list(input)?
+  fold total: int = accounts from 0 as account
+    next = value + 1
+  make page: AccountPage
+    items = accounts
+    total = total
+  return page
+
+flow DemoSession text -> Result<text>
+  let valid = input == "sid-demo"
+  require valid else "session_invalid"
+  return input
+
+api AccountApi
+  post /accounts Account -> Result<Account> = SaveAccount
+    public
+  get /accounts/{id} uuid -> Result<Account> = FindAccount from path.id
+    guard session DemoSession from cookie.sid
+
+ui AccountUi
+  page /directory unit -> Result<AccountPage> = ListAccounts
+    public
+  drawer /directory/{id} uuid -> Result<Account> = FindAccount from path.id on /directory
+    guard session DemoSession from cookie.sid

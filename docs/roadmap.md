@@ -20,6 +20,9 @@ documentation and the presentation.
 
 ## Current position
 
+Declared rules are enforced before new surface is added: access on every route
+and UI surface, `unique`, `private`, `email` and native store effects.
+
 Gate 0 is implemented: capacity ports and calls are type checked, lowered to
 Graph/Packed IR and executed through a replaceable ABI. Memory, SQLite and
 document/JSON-file adapters prove three implementations behind the same

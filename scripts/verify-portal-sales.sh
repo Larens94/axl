@@ -314,9 +314,6 @@ PORT=18082
     sleep 0.2
   done
   test "$ready" -eq 1
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${PORT}/auth/init-demo" \
-    -H 'content-type: application/json' \
-    -d 'null' >/dev/null
   PORTAL_SID=$(curl -sf --max-time 2 -X POST "http://127.0.0.1:${PORT}/auth/login" \
     -H 'content-type: application/json' \
     -d '{"email":"admin@example.com","password":"admin123"}' | jq -r '.ok.session_id')
@@ -335,8 +332,8 @@ PORT=18082
   curl -sf --max-time 2 "http://127.0.0.1:${PORT}/listini/new" | grep -q 'action="/listini"'
   curl -sf --max-time 2 "http://127.0.0.1:${PORT}/listini/demo" | grep -q 'listino-001'
   curl -sf --max-time 2 "http://127.0.0.1:${PORT}/listini/demo" | grep -q 'href="/listini/listino-001"'
-  curl -sf --max-time 2 "http://127.0.0.1:${PORT}/preventivi/new-listino" | grep -q 'action="/preventivi/listino-form"'
-  curl -sf --max-time 2 "http://127.0.0.1:${PORT}/preventivi/new-listino" | grep -q 'name="listino_id"'
+  curl -sf "${AUTH[@]}" --max-time 2 "http://127.0.0.1:${PORT}/preventivi/new-listino" | grep -q 'action="/preventivi/listino-form"'
+  curl -sf "${AUTH[@]}" --max-time 2 "http://127.0.0.1:${PORT}/preventivi/new-listino" | grep -q 'name="listino_id"'
   curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${PORT}/prodotti" \
     -H 'content-type: application/json' \
     -d '{"id":"prodotto-001","nome":"Laptop Pro","prezzo":129900,"sku":"LP-001","attivo":true}'
@@ -346,7 +343,7 @@ PORT=18082
   curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${PORT}/listini" \
     -H 'content-type: application/json' \
     -d @examples/apps/inputs/sales-listino.json | jq -e '.ok.id == "listino-001"'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${PORT}/listini/prezzo" \
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${PORT}/listini/prezzo" \
     -H 'content-type: application/json' \
     -d @examples/apps/inputs/sales-prezzo-listino.json | jq -e '.ok == 119900'
   curl -sf "${AUTH[@]}" --max-time 2 -H 'accept: text/html' "http://127.0.0.1:${PORT}/listini/listino-001" | grep -q 'Promo estate'
@@ -458,7 +455,7 @@ PORT=18082
   echo "$POST_HEADERS" | grep -qi '^HTTP/.* 303'
   echo "$POST_HEADERS" | grep -qi '^location: /clienti'
   curl -sf "${AUTH[@]}" --max-time 2 "http://127.0.0.1:${PORT}/clienti" | grep -qF "$UNIQUE_NOME"
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${PORT}/clienti/query" \
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${PORT}/clienti/query" \
     -H 'content-type: application/json' \
     -d '{"order_by":"nome","direction":"asc","limit":10,"offset":0}' \
     | jq -e --arg n "$UNIQUE_NOME" '[.ok.items[].nome] | index($n) != null'
@@ -479,19 +476,19 @@ PORT=18082
   echo "$ORDINE_ANNULLA_HEADERS" | grep -qi '^HTTP/.* 303'
   echo "$ORDINE_ANNULLA_HEADERS" | grep -qi "^location: /ordini/${ORDINE_002_ID}"
   curl -sf "${AUTH[@]}" --max-time 2 -H 'accept: text/html' "http://127.0.0.1:${PORT}/ordini/${ORDINE_002_ID}" | grep -qi 'annullato'
-  curl -s -H 'accept: application/json' --max-time 2 "http://127.0.0.1:${PORT}/ordini/${ORDINE_002_ID}" | jq -e '.ok.stato == "annullato" and .ok.totale == 135880'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${PORT}/preventivi/query" \
+  curl -s "${AUTH[@]}" -H 'accept: application/json' --max-time 2 "http://127.0.0.1:${PORT}/ordini/${ORDINE_002_ID}" | jq -e '.ok.stato == "annullato" and .ok.totale == 135880'
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${PORT}/preventivi/query" \
     -H 'content-type: application/json' \
     -d '{"order_by":"id","direction":"asc","limit":10,"offset":0}' \
     | jq -e '(.ok.items | map(select(.id=="preventivo-002"))[0].stato) == "confermato"'
-  curl -sf --max-time 2 "http://127.0.0.1:${PORT}/preventivi/preventivo-002" | jq -e '.ok.stato == "confermato" and .ok.totale == 135880'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${PORT}/clienti/search" \
+  curl -sf "${AUTH[@]}" --max-time 2 "http://127.0.0.1:${PORT}/preventivi/preventivo-002" | jq -e '.ok.stato == "confermato" and .ok.totale == 135880'
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${PORT}/clienti/search" \
     -H 'content-type: application/json' \
     -d @examples/apps/inputs/sales-query.json | jq -e '.ok.total >= 0'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${PORT}/prodotti/search" \
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${PORT}/prodotti/search" \
     -H 'content-type: application/json' \
     -d @examples/apps/inputs/sales-prodotto-query.json | jq -e '.ok.total >= 0'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${PORT}/preventivi/search" \
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${PORT}/preventivi/search" \
     -H 'content-type: application/json' \
     -d @examples/apps/inputs/sales-preventivo-filter-query.json | jq -e '.ok.total >= 0'
   curl -sf "${AUTH[@]}" --max-time 2 "http://127.0.0.1:${PORT}/clienti" | grep -q 'href="/preventivi/new"'
@@ -523,24 +520,29 @@ DPORT=18085
   trap cleanup EXIT
   ready=0
   for _ in $(seq 1 50); do
-    if curl -sf --max-time 1 "http://127.0.0.1:${DPORT}/clienti" >/dev/null 2>&1; then
+    if curl -sf --max-time 1 "http://127.0.0.1:${DPORT}/clienti/demo" >/dev/null 2>&1; then
       ready=1
       break
     fi
     sleep 0.2
   done
   test "$ready" -eq 1
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${DPORT}/clienti/durable" \
+  DURABLE_SID=$(curl -sf --max-time 2 -X POST "http://127.0.0.1:${DPORT}/auth/login" \
+    -H 'content-type: application/json' \
+    -d '{"email":"admin@example.com","password":"admin123"}' | jq -r '.ok.session_id')
+  # The session lives in SQLite, so it also proves it survives the restart.
+  AUTH=( -H "Cookie: sid=${DURABLE_SID}" )
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${DPORT}/clienti/durable" \
     -H 'content-type: application/json' \
     -d '{"id":"cliente-003","nome":"Carla Verdi","email":"carla@example.com","budget":300000,"stato":"attivo"}' \
     | jq -e '.ok.id == "cliente-003"'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${DPORT}/preventivi/durable" \
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${DPORT}/preventivi/durable" \
     -H 'content-type: application/json' \
     -d @examples/apps/inputs/sales-preventivo.json | jq -e '.ok.id == "preventivo-002"'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${DPORT}/prodotti/durable" \
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${DPORT}/prodotti/durable" \
     -H 'content-type: application/json' \
     -d @examples/apps/inputs/sales-prodotto-001.json | jq -e '.ok.id == "prodotto-001"'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${DPORT}/listini/durable" \
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${DPORT}/listini/durable" \
     -H 'content-type: application/json' \
     -d @examples/apps/inputs/sales-listino.json | jq -e '.ok.id == "listino-001" and .ok.righe[0].prezzo == 119900'
   kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null || true
@@ -548,26 +550,26 @@ DPORT=18085
   DPID=$!
   ready=0
   for _ in $(seq 1 50); do
-    if curl -sf --max-time 1 "http://127.0.0.1:${DPORT}/listini/durable/listino-001" >/dev/null 2>&1; then
+    if curl -sf --max-time 1 "http://127.0.0.1:${DPORT}/clienti/demo" >/dev/null 2>&1; then
       ready=1
       break
     fi
     sleep 0.2
   done
   test "$ready" -eq 1
-  curl -sf --max-time 2 "http://127.0.0.1:${DPORT}/listini/durable/listino-001" | jq -e '.ok.nome == "Promo estate" and (.ok.righe | length) == 2'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${DPORT}/listini/durable/prezzo" \
+  curl -sf "${AUTH[@]}" --max-time 2 "http://127.0.0.1:${DPORT}/listini/durable/listino-001" | jq -e '.ok.nome == "Promo estate" and (.ok.righe | length) == 2'
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${DPORT}/listini/durable/prezzo" \
     -H 'content-type: application/json' \
     -d @examples/apps/inputs/sales-prezzo-listino.json | jq -e '.ok == 119900'
-  curl -sf --max-time 2 "http://127.0.0.1:${DPORT}/preventivi/durable/preventivo-002" | jq -e '.ok.stato == "bozza" and .ok.totale == 135880'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${DPORT}/preventivi/durable/preventivo-002/invia" | jq -e '.ok.stato == "inviato"'
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${DPORT}/preventivi/durable/preventivo-002/conferma" | jq -e '.ok.stato == "confermato"'
-  curl -sf --max-time 2 "http://127.0.0.1:${DPORT}/preventivi/durable/preventivo-002" | jq -e '.ok.stato == "confermato"'
-  DURABLE_ORDINE=$(curl -sf --max-time 2 -X POST "http://127.0.0.1:${DPORT}/ordini/durable/da-preventivo/preventivo-002")
+  curl -sf "${AUTH[@]}" --max-time 2 "http://127.0.0.1:${DPORT}/preventivi/durable/preventivo-002" | jq -e '.ok.stato == "bozza" and .ok.totale == 135880'
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${DPORT}/preventivi/durable/preventivo-002/invia" | jq -e '.ok.stato == "inviato"'
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${DPORT}/preventivi/durable/preventivo-002/conferma" | jq -e '.ok.stato == "confermato"'
+  curl -sf "${AUTH[@]}" --max-time 2 "http://127.0.0.1:${DPORT}/preventivi/durable/preventivo-002" | jq -e '.ok.stato == "confermato"'
+  DURABLE_ORDINE=$(curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${DPORT}/ordini/durable/da-preventivo/preventivo-002")
   echo "$DURABLE_ORDINE" | jq -e '.ok.stato == "bozza" and .ok.id != .ok.preventivo_id and .ok.totale == 135880'
   DURABLE_ORDINE_ID=$(echo "$DURABLE_ORDINE" | jq -r '.ok.id')
-  curl -sf --max-time 2 -X POST "http://127.0.0.1:${DPORT}/ordini/durable/${DURABLE_ORDINE_ID}/conferma" | jq -e '.ok.stato == "confermato"'
-  curl -sf --max-time 2 "http://127.0.0.1:${DPORT}/ordini/durable/${DURABLE_ORDINE_ID}" | jq -e '.ok.stato == "confermato" and .ok.preventivo_id == "preventivo-002"'
+  curl -sf "${AUTH[@]}" --max-time 2 -X POST "http://127.0.0.1:${DPORT}/ordini/durable/${DURABLE_ORDINE_ID}/conferma" | jq -e '.ok.stato == "confermato"'
+  curl -sf "${AUTH[@]}" --max-time 2 "http://127.0.0.1:${DPORT}/ordini/durable/${DURABLE_ORDINE_ID}" | jq -e '.ok.stato == "confermato" and .ok.preventivo_id == "preventivo-002"'
 )
 
 echo "== auth stub bearer (401/403/200 on VenditeSecureApi) =="
@@ -592,7 +594,7 @@ VENDITE_BEARER="axl-vendite-demo"
   curl -sf --max-time 2 -H "Authorization: Bearer ${VENDITE_BEARER}" "http://127.0.0.1:${AUTH_PORT}/secure/clienti" | jq -e '.ok | type == "array"'
   curl -sf --max-time 2 -H "Authorization: Bearer ${VENDITE_BEARER}" "http://127.0.0.1:${AUTH_PORT}/secure/preventivi" | jq -e '.ok | type == "array"'
   curl -sf --max-time 2 -H "Authorization: Bearer ${VENDITE_BEARER}" "http://127.0.0.1:${AUTH_PORT}/secure/ordini" | jq -e '.ok | type == "array"'
-  curl -sf --max-time 2 "http://127.0.0.1:${AUTH_PORT}/clienti" | grep -q 'cliente'
+  curl -s --max-time 2 "http://127.0.0.1:${AUTH_PORT}/clienti" | jq -e '.error == "session_required"'
 )
 
 echo "== auth stub jwt (401/403/200 on VenditeJwtApi) =="

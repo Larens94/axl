@@ -34,4 +34,6 @@ flow ConfermaCliente uuid -> Result<Cliente>
 
 ui ClienteModalUi
   page /clienti unit -> Result<ClientePage> = ListaClienti
+    public
   modal /clienti/{id}/confirm uuid -> Result<Cliente> = ConfermaCliente from path.id on /clienti
+    public

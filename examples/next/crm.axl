@@ -32,7 +32,7 @@ capacity CustomerPolicy
   op validate Customer -> Result<Customer>
 
 skill SqliteCustomers provides CustomerStore
-  native rust axl::store::sqlite_customers
+  native rust demo::sqlite_customers
   effect db.read
   effect db.write
   capability crm.customer.write

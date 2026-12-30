@@ -134,7 +134,7 @@ process-local. The durable routes use the path declared on
 `iss=axl-cashflow` signed with demo secret `axl-cashflow-demo-jwt`. Missing
 bearer → 401; bad token → 403; valid JWT → `80000`. Demo `secret`/`issuer` are
 plaintext skill config (same honesty rule as the static bearer). True secret
-references are Gate 8; OAuth is not implemented.
+references are Gate 8.
 
 `POST /guarded/balance` uses ordered request middleware. It requires
 `x-axl-client: cashflow-demo` and returns 403 when the header is missing or

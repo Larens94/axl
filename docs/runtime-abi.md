@@ -39,6 +39,14 @@ contractually safe.
 The analyzer recursively checks that its target flow reaches only idempotent
 operations, making late completion safe by contract.
 
+## Reserved config keys
+
+For a `save` whose input entity has `unique` fields, the runtime adds
+`$unique: ["field", ...]` to `ProviderCall.config`. AXL config names cannot
+contain `$`, so it never collides with declared config. A custom store provider
+must reject a duplicate with `unique_violation:<field>`. `ProviderCall` itself is
+unchanged; providers that ignore the key keep working but do not enforce it.
+
 ## Openness rule
 
 Application-specific logic must not be added to the interpreter. A new native

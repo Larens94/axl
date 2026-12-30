@@ -742,6 +742,7 @@ pub fn http_manifest(graph: &GraphIr) -> serde_json::Value {
                             "source": binding.metadata.get("source"),
                             "name": binding.metadata.get("name"),
                         })).collect::<Vec<_>>(),
+                        "access": route.metadata.get("access"),
                         "guards": guards.into_iter().map(|guard| json!({
                             "kind": guard.metadata.get("kind"),
                             "flow": guard.metadata.get("flow"),
@@ -1029,6 +1030,7 @@ flow Save Customer -> Result<Customer>
   return saved
 api DemoApi
   post /customers Customer -> Customer = Identity
+    public
 "#;
 
     #[test]

@@ -33,5 +33,6 @@ ui DashboardUi
   slot chart.bar = DefaultChartBar
   slot kpi.card = DefaultKpiCard
   page / unit -> Result<Dashboard> = PaginaDashboard
+    public
     kpi totale "Totale" "Punti serie"
     chart serie "Andamento mensile"
